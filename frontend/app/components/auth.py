@@ -3,7 +3,39 @@ import hmac
 import os
 import psycopg
 import streamlit as st
+from components.gds_service_toolkit_ui import apply_gds_styles
 from utilities.rds_utils import create_db_connection
+
+SERVICE_NAME = "AI Assistant for Planning Consultation Triage (PoC)"
+
+ABOUT_PROTOTYPE_HTML = """
+<div class="login-about">
+  <h1>About this prototype</h1>
+  <div class="login-notice">Prototype for testing only</div>
+  <p>This is a prototype to test whether automation and AI can assist with the Natural England hub triage
+  process for planning consultations.</p>
+  <p>It aims to make it quicker and easier to identify which consultations are unnecessary, and remove some
+  of the manual steps involved in this process such as copying and pasting data between systems.</p>
+  <p>This is a quick test to explore a concept, to help make a decision about whether we should invest more
+  in this area. It is not a system that we will ask you to use in your daily work, or which will be
+  implemented as it looks today.</p>
+  <h2>What the system currently does</h2>
+  <ul>
+    <li>pulls in the consultation</li>
+    <li>extracts data from the email, attached documents, and documents hosted on the LPA website</li>
+    <li>integrates with the IRZ tool to plot the site and see if it hits any IRZ triggers</li>
+    <li>recommends whether the consultation is necessary or unnecessary</li>
+    <li>allows you to review the system’s recommendation and judge if it was correct</li>
+  </ul>
+  <h2>What the system does not do</h2>
+  <ul>
+    <li>integrate with Casework Tracker or NE Maps</li>
+    <li>show the case history</li>
+    <li>recommend what should happen to each consultation, for example sending it to an area team</li>
+  </ul>
+  <p>These areas will be explored in future if we go ahead with the concept.</p>
+</div>
+"""
 
 
 def _password_digest(password: str, salt: bytes) -> bytes:
@@ -58,21 +90,29 @@ def require_login() -> None:
                 st.rerun()
         return
 
-    st.title("Sign in")
-    with st.form("login", clear_on_submit=True):
-        username = st.text_input("Username")
-        password = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Sign in", type="primary")
+    apply_gds_styles()
+    st.html(f'<div class="login-header">{SERVICE_NAME}</div>')
+    about_column, sign_in_column = st.columns([3, 2], gap="large")
 
-    if submitted:
-        try:
-            authenticated = authenticate_user(username, password)
-        except (KeyError, ValueError, psycopg.Error):
-            st.error("Sign-in is temporarily unavailable. Please contact an administrator.")
-            st.stop()
-        if authenticated:
-            st.session_state["authenticated"] = True
-            st.session_state["username"] = username
-            st.rerun()
-        st.error("Incorrect username or password.")
+    with about_column:
+        st.html(ABOUT_PROTOTYPE_HTML)
+
+    with sign_in_column, st.container(key="login_panel"):
+        st.html('<h1 class="login-heading">Sign in</h1><p>Sign in to review consultations.</p>')
+        with st.form("login", clear_on_submit=True, border=False):
+            username = st.text_input("Username")
+            password = st.text_input("Password", type="password")
+            submitted = st.form_submit_button("Sign in", type="primary")
+
+        if submitted:
+            try:
+                authenticated = authenticate_user(username, password)
+            except (KeyError, ValueError, psycopg.Error):
+                st.error("Sign-in is temporarily unavailable. Please contact an administrator.")
+                st.stop()
+            if authenticated:
+                st.session_state["authenticated"] = True
+                st.session_state["username"] = username
+                st.rerun()
+            st.error("Incorrect username or password.")
     st.stop()

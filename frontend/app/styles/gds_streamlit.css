@@ -399,6 +399,119 @@ code {
   font-family: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace !important;
 }
 
+/* Sign-in page, scoped to pages rendering the login header */
+.stApp:has(.login-header),
+.stApp:has(.login-header) [class*="stApp"] {
+  background: #ffffff;
+}
+
+.stApp:has(.login-header) section[data-testid="stSidebar"],
+.stApp:has(.login-header) [data-testid="stSidebarCollapsedControl"],
+.stApp:has(.login-header) .govuk-phase-banner,
+.stApp:has(.login-header) .govuk-caption-xl {
+  display: none !important;
+}
+
+.stApp:has(.login-header) main .block-container {
+  padding-top: 0;
+}
+
+.login-header {
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+  background: var(--gds-text);
+  border-bottom: 0.6rem solid var(--gds-link);
+  color: #ffffff;
+  font-size: 1.9rem;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 0.6rem max(1rem, calc(50vw - 50% + 0.25rem));
+  margin-bottom: 1rem;
+}
+
+.login-about h1,
+.login-heading {
+  font-size: 2.6rem;
+  font-weight: 700;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+}
+
+.login-about h2 {
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin: 1.25rem 0 0.5rem;
+  padding: 0;
+}
+
+.login-about p,
+.login-about li,
+.st-key-login_panel p {
+  font-size: 1.1rem;
+  line-height: 1.4;
+  margin: 0 0 0.6rem;
+}
+
+.login-about ul {
+  margin: 0 0 1rem;
+  padding-left: 1.75rem;
+}
+
+.login-about li {
+  margin-bottom: 0.15rem;
+}
+
+.login-notice {
+  background: #dddddd;
+  font-size: 1.2rem;
+  font-weight: 700;
+  padding: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
+div[data-testid="stColumn"]:has(.st-key-login_panel) {
+  border-left: 2px solid #b1b4b6;
+  padding-left: 1.5rem;
+}
+
+.st-key-login_panel [data-testid="stWidgetLabel"] p {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.st-key-login_panel div[data-testid="stTextInputRootElement"] {
+  border: 2px solid var(--gds-text) !important;
+  border-radius: 0 !important;
+  background: #ffffff !important;
+}
+
+.st-key-login_panel div[data-testid="stTextInputRootElement"] > div,
+.st-key-login_panel div[data-testid="stTextInputRootElement"] button {
+  background: #ffffff !important;
+}
+
+.st-key-login_panel div[data-testid="stTextInputRootElement"] input {
+  border: 0 !important;
+}
+
+.st-key-login_panel div[data-testid="stTextInput"] {
+  max-width: 22rem;
+  margin-bottom: 0.75rem;
+}
+
+.st-key-login_panel [data-testid="InputInstructions"] {
+  display: none;
+}
+
+.st-key-login_panel button[kind="primaryFormSubmit"] {
+  min-width: 9rem;
+}
+
+.st-key-login_panel button[kind="primaryFormSubmit"] p {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
 pre {
   border: 1px solid #b1b4b6;
   border-radius: 0 !important;
