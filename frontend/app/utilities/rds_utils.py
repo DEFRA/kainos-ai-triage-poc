@@ -1,5 +1,4 @@
 import os
-from datetime import datetime
 from typing import Any, Optional
 import boto3
 import psycopg
@@ -35,8 +34,10 @@ def create_db_connection(
 	port: int = 5432,
 	sslrootcert: Optional[str] = None,
 ) -> Any:
-	"""Connect to PostgreSQL, verifying the server certificate and hostname.
+	"""Connect to PostgreSQL, by default verifying the server certificate and hostname.
 
+	The TLS mode comes from DB_SSLMODE (default verify-full). Set DB_SSLMODE=disable
+	only for a local test database without TLS; never for RDS.
 	The CA bundle path is selected from sslrootcert, then PGSSLROOTCERT, then the
 	London-region bundle in the project certs directory. The bundle must exist
 	where the application runs, including inside the Fargate container.
@@ -50,6 +51,7 @@ def create_db_connection(
 	        dbname=os.environ["DB_NAME"],
 	        user=os.environ["DB_USER"],
 	        password=os.environ["DB_PASSWORD"],
+	        port=int(os.environ.get("DB_PORT", "5432")),
 	    ) as connection:
 	        rows = fetch_rows(connection, "SELECT * FROM cases WHERE id = %s", (1,))
 	"""
@@ -60,7 +62,8 @@ def create_db_connection(
 		"dbname": dbname,
 		"user": user,
 		"password": password,
-		"sslmode": "verify-full",
+		# Only set DB_SSLMODE=disable for a local test database
+		"sslmode": os.environ.get("DB_SSLMODE", "verify-full"),
 		"sslrootcert": sslrootcert or os.environ.get("PGSSLROOTCERT") or str(RDS_CA_BUNDLE),
 		"row_factory": dict_row,
 	}
@@ -103,10 +106,11 @@ def create_table(
 
 	Column definitions and constraints are trusted SQL, not user input. For
 	related tables, create the referenced table first and pass a constraint such
-	as 'FOREIGN KEY (consultation_id) REFERENCES consultations (id)'. When
+	as 'FOREIGN KEY (username) REFERENCES authentication (username)'. When
 	if_not_exists is true, an existing table's schema is not checked or changed.
 
-	Example: create an unrelated (standalone) table:
+	Example: create the 'authentication' table and the related 'reviews' table
+	(the referenced table must exist first):
 	    import os
 
 	    with create_db_connection(
@@ -114,6 +118,7 @@ def create_table(
 	        dbname=os.environ["DB_NAME"],
 	        user=os.environ["DB_USER"],
 	        password=os.environ["DB_PASSWORD"],
+	        port=int(os.environ.get("DB_PORT", "5432")),
 	    ) as connection:
 	        create_table(
 	            connection,
@@ -122,36 +127,22 @@ def create_table(
 	                "username": "TEXT PRIMARY KEY",
 	                "password": "TEXT NOT NULL",
 	            },
-	        )
-
-	Example: create related tables (the referenced table must exist first):
-	    import os
-
-	    with create_db_connection(
-	        host=os.environ["DB_HOST"],
-	        dbname=os.environ["DB_NAME"],
-	        user=os.environ["DB_USER"],
-	        password=os.environ["DB_PASSWORD"],
-	    ) as connection:
-	        create_table(
-	            connection,
-	            table_name="consultations",
-	            columns={"id": "TEXT PRIMARY KEY"},
+	            if_not_exists=True,
 	        )
 	        create_table(
 	            connection,
 	            table_name="reviews",
 	            columns={
 	                "id": "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY",
+	                "username": "TEXT NOT NULL",
 	                "consultation_id": "TEXT NOT NULL",
-	                "review_datetime": "TIMESTAMPTZ NOT NULL",
-	                "reviewer_name": "TEXT NOT NULL",
-	                "agree_or_disagree": "TEXT NOT NULL",
-	                "comments": "TEXT NOT NULL",
+	                "review": "TEXT NOT NULL",
+	                "created_at": "TIMESTAMPTZ NOT NULL DEFAULT now()",
 	            },
 	            constraints=(
-	                "FOREIGN KEY (consultation_id) REFERENCES consultations (id)",
+	                "FOREIGN KEY (username) REFERENCES authentication (username) ON UPDATE CASCADE",
 	            ),
+	            if_not_exists=True,
 	        )
 
 	The authentication password column must contain password hashes, not plaintext.
@@ -183,28 +174,23 @@ def insert_review(
 	connection: Any,
 	*,
 	table_name: str,
+	username: str,
 	consultation_id: str,
-	review_datetime: datetime,
-	reviewer_name: str,
-	agree_or_disagree: str,
-	comments: str,
+	review: str,
 ) -> int:
 	"""Insert a review and return its generated ID; the caller commits it.
 
-	The table must exist with an auto-generated integer id. Pass an aware
-	review_datetime when the column uses a time zone. Use a connection context
+	The table must exist with an auto-generated integer id and a created_at
+	default. username must exist in the authentication table; pass the signed-in
+	st.session_state["username"], not a form value. Use a connection context
 	manager to commit or roll back.
 	"""
 
 	query = sql.SQL(
-		"INSERT INTO {} (consultation_id, review_datetime, reviewer_name, "
-		"agree_or_disagree, comments) VALUES (%s, %s, %s, %s, %s) RETURNING id"
+		"INSERT INTO {} (username, consultation_id, review) VALUES (%s, %s, %s) RETURNING id"
 	).format(sql.Identifier(table_name))
 	with connection.cursor(row_factory=dict_row) as cursor:
-		cursor.execute(
-			query,
-			(consultation_id, review_datetime, reviewer_name, agree_or_disagree, comments),
-		)
+		cursor.execute(query, (username, consultation_id, review))
 		row = cursor.fetchone()
 		if row is None:
 			raise RuntimeError("The review insert did not return an ID")

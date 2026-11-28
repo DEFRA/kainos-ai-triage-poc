@@ -1,6 +1,5 @@
 import os
 import unittest
-from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from psycopg import sql
@@ -83,28 +82,24 @@ class TestInsertReview(unittest.TestCase):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         cursor.fetchone.return_value = {"id": 123}
-        review_datetime = datetime(2026, 11, 24, tzinfo=timezone.utc)
         table_name = 'reviews; DROP TABLE "cases"'
 
         result = rds_utils.insert_review(
             connection,
             table_name=table_name,
+            username="user1",
             consultation_id="consultation-1",
-            review_datetime=review_datetime,
-            reviewer_name="Reviewer",
-            agree_or_disagree="agree",
-            comments="Looks good",
+            review="Looks good",
         )
 
         query, params = cursor.execute.call_args.args
         self.assertEqual(
             query,
             sql.SQL(
-                "INSERT INTO {} (consultation_id, review_datetime, reviewer_name, "
-                "agree_or_disagree, comments) VALUES (%s, %s, %s, %s, %s) RETURNING id"
+                "INSERT INTO {} (username, consultation_id, review) VALUES (%s, %s, %s) RETURNING id"
             ).format(sql.Identifier(table_name)),
         )
-        self.assertEqual(params, ("consultation-1", review_datetime, "Reviewer", "agree", "Looks good"))
+        self.assertEqual(params, ("user1", "consultation-1", "Looks good"))
         self.assertEqual(result, 123)
         connection.cursor.assert_called_once_with(row_factory=rds_utils.dict_row)
         connection.commit.assert_not_called()
