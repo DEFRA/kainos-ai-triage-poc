@@ -11,7 +11,7 @@ SERVICE_NAME = "AI Assistant for Planning Consultation Triage (PoC)"
 ABOUT_PROTOTYPE_HTML = """
 <div class="login-about">
   <h1>About this prototype</h1>
-  <div class="login-notice">Prototype for testing only</div>
+  <div class="login-notice">This prototype is for testing only</div>
   <p>This is a prototype to test whether automation and AI can assist with the Natural England hub triage
   process for planning consultations.</p>
   <p>It aims to make it quicker and easier to identify which consultations are unnecessary, and remove some
@@ -82,12 +82,8 @@ def authenticate_user(username: str, password: str) -> bool:
 
 
 def require_login() -> None:
+    # Signed-in users see the app; sign-out is rendered in the service navigation by the router
     if st.session_state.get("authenticated"):
-        with st.sidebar:
-            st.write(f"Signed in as {st.session_state['username']}")
-            if st.button("Sign out"):
-                st.session_state.clear()
-                st.rerun()
         return
 
     apply_gds_styles()
