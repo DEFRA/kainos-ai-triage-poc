@@ -182,11 +182,10 @@ def insert_review(
 ) -> int:
 	"""Insert a review and return its generated ID; the caller commits it.
 
-	The table must exist with an auto-generated integer id and a created_at
-	default. username must exist in the authentication table; pass the signed-in
-	st.session_state["username"], not a form value. Pass the run_id of the
-	consultation run the reviewer was shown, so the review stays tied to that
-	run after a re-import. Use a connection context manager to commit or roll back.
+	The table must exist with an auto-generated integer id and a created_at default. 
+	username must exist in the authentication table; pass the signed-in st.session_state["username"], not a form value. 
+	Pass the run_id of the consultation run the reviewer was shown, so the review stays tied to that run after a re-import. 
+	Use a connection context manager to commit or roll back.
 	"""
 
 	query = sql.SQL(
