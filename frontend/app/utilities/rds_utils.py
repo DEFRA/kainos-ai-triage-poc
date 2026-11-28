@@ -136,6 +136,7 @@ def create_table(
 	                "id": "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY",
 	                "username": "TEXT NOT NULL",
 	                "consultation_id": "TEXT NOT NULL",
+	                "run_id": "TEXT NOT NULL",
 	                "review": "TEXT NOT NULL",
 	                "created_at": "TIMESTAMPTZ NOT NULL DEFAULT now()",
 	            },
@@ -176,21 +177,24 @@ def insert_review(
 	table_name: str,
 	username: str,
 	consultation_id: str,
+	run_id: str,
 	review: str,
 ) -> int:
 	"""Insert a review and return its generated ID; the caller commits it.
 
 	The table must exist with an auto-generated integer id and a created_at
 	default. username must exist in the authentication table; pass the signed-in
-	st.session_state["username"], not a form value. Use a connection context
-	manager to commit or roll back.
+	st.session_state["username"], not a form value. Pass the run_id of the
+	consultation run the reviewer was shown, so the review stays tied to that
+	run after a re-import. Use a connection context manager to commit or roll back.
 	"""
 
 	query = sql.SQL(
-		"INSERT INTO {} (username, consultation_id, review) VALUES (%s, %s, %s) RETURNING id"
+		"INSERT INTO {} (username, consultation_id, run_id, review) "
+		"VALUES (%s, %s, %s, %s) RETURNING id"
 	).format(sql.Identifier(table_name))
 	with connection.cursor(row_factory=dict_row) as cursor:
-		cursor.execute(query, (username, consultation_id, review))
+		cursor.execute(query, (username, consultation_id, run_id, review))
 		row = cursor.fetchone()
 		if row is None:
 			raise RuntimeError("The review insert did not return an ID")

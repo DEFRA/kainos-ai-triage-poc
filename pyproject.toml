@@ -29,6 +29,7 @@ dependencies = [
     "striprtf>=0.0.29,<1",
     "psycopg[binary]>=3.3.9",
     "openpyxl>=3.1.5",
+    "streamlit-folium>=0.28.1",
 ]
 
 [project.scripts]

@@ -89,6 +89,7 @@ class TestInsertReview(unittest.TestCase):
             table_name=table_name,
             username="user1",
             consultation_id="consultation-1",
+            run_id="run-1",
             review="Looks good",
         )
 
@@ -96,10 +97,11 @@ class TestInsertReview(unittest.TestCase):
         self.assertEqual(
             query,
             sql.SQL(
-                "INSERT INTO {} (username, consultation_id, review) VALUES (%s, %s, %s) RETURNING id"
+                "INSERT INTO {} (username, consultation_id, run_id, review) "
+                "VALUES (%s, %s, %s, %s) RETURNING id"
             ).format(sql.Identifier(table_name)),
         )
-        self.assertEqual(params, ("user1", "consultation-1", "Looks good"))
+        self.assertEqual(params, ("user1", "consultation-1", "run-1", "Looks good"))
         self.assertEqual(result, 123)
         connection.cursor.assert_called_once_with(row_factory=rds_utils.dict_row)
         connection.commit.assert_not_called()
