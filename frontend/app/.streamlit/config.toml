@@ -1,0 +1,4 @@
+# Read from the entry script's folder (frontend/app), so it applies locally and in the container
+[theme]
+# The GDS stylesheet is light only; this stops dark-mode browsers rendering dark tables and widgets
+base = "light"

@@ -15,15 +15,22 @@ import streamlit as st
 from utilities.rds_utils import create_db_connection, fetch_rows
 
 PLACEHOLDER = "N/A"
-# run.json stage_outputs.decision.classification -> label shown to reviewers
+# Session state key for the consultation chosen on the list page, read by the detail page
+SELECTED_CONSULTATION_KEY = "selected_consultation_id"
+# run.json stage_outputs.decision.classification -> label in the list page table
 RECOMMENDATION_LABELS = {
     "necessary": "May need NE input",
     "unnecessary": "May NOT need NE input",
 }
-# Dates seen in run.json stage_outputs.case_intake.consultation_date.value
-RECEIVED_DATE_FORMATS = ("%Y/%m/%d", "%Y-%m-%d", "%d/%m/%Y")
+# The same classification -> wording in the detail page judgement panels
+JUDGEMENT_LABELS = {
+    "necessary": "This consultation may require input from Natural England",
+    "unnecessary": "This consultation may NOT require input from Natural England",
+}
+# Dates seen in run.json stage_outputs.case_intake consultation_date.value and response_deadline.value
+DATE_FORMATS = ("%Y/%m/%d", "%Y-%m-%d", "%d/%m/%Y")
 
-# Shared SELECT list for the list and detail queries, so both read each field from the same place
+# SELECT list for the Consultations for Review table
 _CONSULTATION_COLUMNS = """
     -- consultations.consultation_id, copied from run.json top-level "consultation_id" at import
     c.consultation_id,
@@ -44,7 +51,7 @@ _CONSULTATION_COLUMNS = """
 
 
 # Settings come from environment variables: the local container or RDS
-def _connect() -> Any:
+def connect_to_database() -> Any:
     return create_db_connection(
         host=os.environ["DB_HOST"],
         dbname=os.environ["DB_NAME"],
@@ -54,15 +61,15 @@ def _connect() -> Any:
     )
 
 
-def _format_received(value: Optional[str]) -> str:
+def format_date(value: Optional[str]) -> str:
     if not value:
         return PLACEHOLDER
-    for date_format in RECEIVED_DATE_FORMATS:
+    for date_format in DATE_FORMATS:
         try:
-            received = datetime.strptime(value.strip(), date_format)
+            parsed = datetime.strptime(value.strip(), date_format)
         except ValueError:
             continue
-        return f"{received.day} {received:%B %Y}"
+        return f"{parsed.day} {parsed:%B %Y}"
     # Unrecognised formats are shown as stored rather than hidden
     return value
 
@@ -77,7 +84,7 @@ def _to_display(row: dict[str, Any]) -> dict[str, Any]:
         "consultation_id": row["consultation_id"],
         "run_id": row["run_id"],
         "lpa": row["lpa_name"] or PLACEHOLDER,
-        "received": _format_received(row["consultation_date"]),
+        "received": format_date(row["consultation_date"]),
         # Not implemented yet; placeholder until processing progress is defined
         "processing": PLACEHOLDER,
         "recommendation": RECOMMENDATION_LABELS.get(row["classification"], PLACEHOLDER),
@@ -85,18 +92,18 @@ def _to_display(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# Results are cached for 60 seconds; call st.cache_data.clear() after saving a review
+# Results are cached for 60 seconds; save_review clears get_consultations_table so new reviews show straight away
 @st.cache_data(ttl=60)
 def count_consultations() -> int:
     """Number of rows in the consultations table"""
-    with _connect() as connection:
+    with connect_to_database() as connection:
         return fetch_rows(connection, "SELECT count(*) AS total FROM consultations")[0]["total"]
 
 
 @st.cache_data(ttl=60)
 def get_consultations_table(page: int, page_size: int) -> pd.DataFrame:
     """One page of the Consultations for Review table, newest consultation ID first"""
-    with _connect() as connection:
+    with connect_to_database() as connection:
         # Text ordering works because consultation IDs are numbers of the same length
         rows = fetch_rows(
             connection,
@@ -114,15 +121,3 @@ def get_consultations_table(page: int, page_size: int) -> pd.DataFrame:
         "recommendation": "System Recommendation",
         "review_status": "Review Status",
     })
-
-
-@st.cache_data(ttl=60)
-def get_consultation(consultation_id: str) -> Optional[dict[str, Any]]:
-    """Summary fields for one consultation, or None if it isn't in the consultations table"""
-    with _connect() as connection:
-        rows = fetch_rows(
-            connection,
-            f"SELECT {_CONSULTATION_COLUMNS} FROM consultations c WHERE c.consultation_id = %s",
-            (consultation_id,),
-        )
-    return _to_display(rows[0]) if rows else None

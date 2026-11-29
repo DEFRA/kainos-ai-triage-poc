@@ -1,9 +1,124 @@
 from html import escape
+from typing import Any, Optional
+from urllib.parse import urlparse
 
+import folium
+import pandas as pd
+import psycopg
 import streamlit as st
-from utilities.consultation_queries import get_consultation
+from botocore.exceptions import BotoCoreError, ClientError
+from streamlit_folium import st_folium
+from utilities.consultation_detail_queries import get_consultation_detail
+from utilities.consultation_queries import PLACEHOLDER, SELECTED_CONSULTATION_KEY
+from utilities.review_queries import save_review
+from utilities.s3_utils import create_presigned_view_url, create_s3_client
 
-SELECTED_CONSULTATION_KEY = "selected_consultation_id"
+# Answers to "Would you keep the system's recommendation?" -> reviews.agree_disagree
+KEEP_RECOMMENDATION_OPTIONS = {
+    "No - the evidence does not support this recommendation": "disagree",
+    "Yes - the evidence supports this recommendation": "agree",
+}
+# Set after a save so the confirmation shows once on the rerun
+REVIEW_SAVED_KEY = "review_saved_for"
+# Changing the form key gives an empty form after a successful save
+REVIEW_FORM_VERSION_KEY = "review_form_version"
+# Case details split into the two columns of the design
+CASE_DETAILS_LEFT = ("Reference", "LPA", "Date received", "Response deadline", "Site address")
+CASE_DETAILS_RIGHT = ("Coordinates", "Proposal")
+
+
+def _info(text: str) -> str:
+    """An (i) icon that shows text on hover or keyboard focus, using CSS only"""
+    return (
+        f'<span class="govuk-info" tabindex="0" aria-label="{escape(text, quote=True)}">'
+        '<span class="govuk-info__icon" aria-hidden="true">i</span>'
+        f'<span class="govuk-info__text" role="tooltip">{escape(text)}</span></span>'
+    )
+
+
+def _summary_list(rows: list[dict[str, str]]) -> str:
+    return '<dl class="govuk-summary-list govuk-summary-list--case">' + "".join(
+        f'<div class="govuk-summary-list__row"><dt>{escape(row["label"])} {_info("Source: " + row["source"])}</dt>'
+        f'<dd>{escape(row["value"])}</dd></div>'
+        for row in rows
+    ) + "</dl>"
+
+
+def _source_line(url: Optional[str]) -> str:
+    if not url:
+        return f'<p class="govuk-source"><strong>Source:</strong> {PLACEHOLDER}</p>'
+    parsed = urlparse(url)
+    # Long links (e.g. the IRZ tool with its query string) are shown without the query
+    label = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+    # st.html keeps target="_blank" and adds rel="noopener noreferrer" itself
+    return (
+        f'<p class="govuk-source"><strong>Source:</strong> '
+        f'<a href="{escape(url, quote=True)}" target="_blank">{escape(label)}</a></p>'
+    )
+
+
+@st.cache_resource
+def _s3_client() -> Any:
+    # Uses the ECS task role on Fargate, or AWS_PROFILE / default credentials locally
+    return create_s3_client()
+
+
+# Re-signs the document links every 4 minutes so 10-minute links never expire while the page is open
+@st.fragment(run_every="4m")
+def _documents_table(documents: list[dict[str, Any]]) -> None:
+    rows, links_unavailable = [], False
+    for document in documents:
+        url = None
+        if document["bucket"] and document["key"]:
+            try:
+                url = create_presigned_view_url(_s3_client(), document["bucket"], document["key"])
+            except (BotoCoreError, ClientError):
+                links_unavailable = True
+        rows.append({
+            "Document name": document["name"],
+            "Document description": document["description"],
+            "Status": document["status"],
+            "View": url,
+        })
+    st.dataframe(
+        pd.DataFrame(rows),
+        hide_index=True,
+        # LinkColumn links open in a new tab, and S3 links don't affect the Streamlit session
+        column_config={"View": st.column_config.LinkColumn("View", display_text="View document")},
+    )
+    if links_unavailable:
+        st.html('<p class="govuk-hint">Document links are unavailable: the app could not sign them with AWS credentials</p>')
+
+
+def _site_map(polygon: list[list[float]], consultation_id: str) -> None:
+    site_map = folium.Map(tiles="OpenStreetMap", control_scale=True)
+    folium.Polygon(
+        polygon, color="#f47738", weight=3, fill=True, fill_color="#ffdd00", fill_opacity=0.5, tooltip="Site boundary"
+    ).add_to(site_map)
+    latitudes, longitudes = [point[0] for point in polygon], [point[1] for point in polygon]
+    site_map.fit_bounds([[min(latitudes), min(longitudes)], [max(latitudes), max(longitudes)]])
+    # returned_objects=[] stops map panning and zooming from rerunning the page
+    st_folium(site_map, height=600, use_container_width=True, returned_objects=[], key=f"site_map_{consultation_id}")
+
+
+def _irz_table(rows: list[dict[str, str]]) -> str:
+    body = "".join(
+        f'<tr><td><strong>{escape(row["type"])}</strong> {_info("Reason: " + row["reason"])}</td>'
+        f'<td>{escape(row["irz_text"])}</td><td>{escape(row["human_review_required"])}</td></tr>'
+        for row in rows
+    ) or '<tr><td colspan="3">No IRZ consultation types found</td></tr>'
+    return (
+        '<table class="govuk-table"><thead><tr><th>IRZ consultation type</th><th>IRZ text</th>'
+        f'<th>Human review required</th></tr></thead><tbody>{body}</tbody></table>'
+    )
+
+
+def _judgement_panel(caption: str, title: str, details: str = "") -> str:
+    return (
+        f'<div class="govuk-judgement-panel"><p class="govuk-judgement-panel__caption">{escape(caption)}</p>'
+        f'<p class="govuk-judgement-panel__title">{escape(title)}</p>{details}</div>'
+    )
+
 
 # The URL wins so a refresh or a pasted link shows the consultation it names
 consultation_id = st.query_params.get("consultation_id") or st.session_state.get(SELECTED_CONSULTATION_KEY)
@@ -17,32 +132,112 @@ st.query_params["consultation_id"] = consultation_id
 
 # GOV.UK back link; the list page restores its page number from session state
 with st.container(key="govuk_back_link"):
-    st.page_link("views/consultations.py", label="Back")
+    st.page_link("views/consultations.py", label="Back to All Consultations")
 
-consultation = get_consultation(consultation_id)
+detail = get_consultation_detail(consultation_id)
 # Unknown ID, e.g. an edited URL or a consultation removed from the database
-if consultation is None:
+if detail is None:
     st.html(
         '<h1 class="govuk-heading-xl">Consultation not found</h1>'
         f'<p class="govuk-body">There is no consultation with ID {escape(consultation_id)}.</p>'
     )
     st.stop()
 
-# Placeholder summary until the full detail design (ui_2) is built
-summary_rows = (
-    ("LPA", consultation["lpa"]),
-    ("Date received", consultation["received"]),
-    ("System recommendation", consultation["recommendation"]),
-    ("Review status", consultation["review_status"]),
-)
 st.html(
-    f'<h1 class="govuk-heading-xl">{escape(consultation["consultation_id"])}</h1>'
-    '<p class="govuk-body-lead">The system has reviewed this consultation and extracted the relevant '
+    f'<h1 class="govuk-heading-xl">{escape(detail["consultation_id"])}</h1>'
+    '<p class="govuk-body">The system has reviewed this consultation and extracted the relevant '
     "information to judge whether Natural England input may be needed.</p>"
-    '<dl class="govuk-summary-list">'
-    + "".join(
-        f'<div class="govuk-summary-list__row"><dt>{escape(label)}</dt><dd>{escape(value)}</dd></div>'
-        for label, value in summary_rows
-    )
-    + "</dl>"
 )
+
+# Case details: values from run.json, with each (i) showing the evidence source
+st.html('<h2 class="govuk-heading-l">Case details</h2>')
+details_by_label = {row["label"]: row for row in detail["case_details"]}
+left_column, right_column = st.columns(2, gap="large")
+left_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_LEFT]))
+right_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_RIGHT]))
+
+# LPA Website Document Retrieval: every document is treated as relevant for now
+st.html('<h2 class="govuk-heading-l">LPA Website Document Retrieval</h2><h3 class="govuk-heading-m">Relevant documents</h3>')
+if detail["documents"]:
+    _documents_table(detail["documents"])
+else:
+    st.html(f'<p class="govuk-body">{PLACEHOLDER}</p>')
+with st.expander("Other documents"):
+    st.html(f'<p class="govuk-body">{PLACEHOLDER}</p>')
+st.html(_source_line(detail["lpa_website"]))
+
+# Spatial screening: site polygon on a map, then IRZ consultation types found in the documents
+st.html('<h2 class="govuk-heading-l">Spatial screening</h2><h3 class="govuk-heading-m">Site location</h3>')
+if detail["polygon"]:
+    _site_map(detail["polygon"], detail["consultation_id"])
+else:
+    st.html(f'<p class="govuk-body">Site boundary: {PLACEHOLDER}</p>')
+st.html(_irz_table(detail["irz_consultation_types"]))
+with st.expander("Advice paragraphs"):
+    st.html(f'<p class="govuk-body">{PLACEHOLDER}</p>')
+
+# Potential trigger(s): any IRZ consultation type in the table counts as a trigger
+st.html(
+    '<h2 class="govuk-heading-l">Potential trigger(s)</h2>'
+    + (
+        '<div class="govuk-trigger govuk-trigger--detected"><span class="govuk-trigger__icon">!</span>Trigger(s) detected</div>'
+        if detail["trigger_detected"] else
+        '<div class="govuk-trigger govuk-trigger--none"><span class="govuk-trigger__icon">&#10003;</span>No IRZ triggers detected</div>'
+    )
+    + _source_line(detail["irz_link"])
+)
+
+# Add your judgement: show both judgements, then save the reviewer's answer to the reviews table
+st.html(
+    '<h2 class="govuk-heading-l">Add your judgement</h2>'
+    '<p class="govuk-body">Now you have seen the information, give your judgement on whether the system '
+    "recommendation is accurate.</p>"
+    + _judgement_panel("Historical judgement", detail["historical_judgement"])
+    + _judgement_panel(
+        "System recommendation",
+        detail["system_recommendation"],
+        f'<p class="govuk-body"><strong>Confidence:</strong> {escape(detail["confidence"])}</p>'
+        f'<p class="govuk-body"><strong>Reason:</strong> {escape(detail["reason"])}</p>',
+    )
+)
+
+if st.session_state.pop(REVIEW_SAVED_KEY, None) == detail["consultation_id"]:
+    st.success("Your review has been saved")
+
+form_version = st.session_state.get(REVIEW_FORM_VERSION_KEY, 0)
+with st.form(f"review_form_{form_version}", border=False):
+    keep_recommendation = st.radio("Would you keep the system's recommendation?", list(KEEP_RECOMMENDATION_OPTIONS), index=None)
+    reason_column, submit_column = st.columns([5, 1], vertical_alignment="bottom")
+    review_text = reason_column.text_area("Why did you choose this option?", placeholder="Add details here", height=80)
+    submitted = submit_column.form_submit_button("Submit review", type="primary", width="stretch")
+
+if submitted:
+    errors = []
+    if keep_recommendation is None:
+        errors.append("Select whether you would keep the system's recommendation")
+    if not (review_text or "").strip():
+        errors.append("Enter why you chose this option")
+    if errors:
+        # GOV.UK error summary
+        st.html(
+            '<div class="govuk-error-summary" role="alert"><h2>There is a problem</h2><ul>'
+            + "".join(f"<li>{escape(error)}</li>" for error in errors)
+            + "</ul></div>"
+        )
+    else:
+        try:
+            save_review(
+                # The signed-in user, never a form value
+                username=st.session_state["username"],
+                consultation_id=detail["consultation_id"],
+                # The run the reviewer was shown, so the review stays tied to it after a re-import
+                run_id=detail["run_id"],
+                agree_disagree=KEEP_RECOMMENDATION_OPTIONS[keep_recommendation],
+                review=review_text.strip(),
+            )
+        except psycopg.Error:
+            st.error("Your review could not be saved. Try again, or contact an administrator if it keeps happening.")
+        else:
+            st.session_state[REVIEW_SAVED_KEY] = detail["consultation_id"]
+            st.session_state[REVIEW_FORM_VERSION_KEY] = form_version + 1
+            st.rerun()

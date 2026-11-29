@@ -2,14 +2,12 @@ import math
 from html import escape
 
 import streamlit as st
-from utilities.consultation_queries import count_consultations, get_consultations_table
+from utilities.consultation_queries import SELECTED_CONSULTATION_KEY, count_consultations, get_consultations_table
 
 # Rows per page, matching the design
 PAGE_SIZE = 6
 # Survives visits to the detail page, so "Back" returns to the same page of the table
 PAGE_NUMBER_KEY = "consultations_page_number"
-# Read by the detail page to know which consultation to show
-SELECTED_CONSULTATION_KEY = "selected_consultation_id"
 # Must match the column names returned by get_consultations_table
 TABLE_COLUMNS = ["Consultation ID", "LPA", "Received", "Processing", "System Recommendation", "Review Status"]
 # Relative widths for the six data columns plus the Action column

@@ -665,7 +665,7 @@ div[data-testid="stHorizontalBlock"]:has(.st-key-service_navigation) {
   padding: 0.3rem 0.8rem;
 }
 
-/* Back link with a left chevron (GOV.UK back link) */
+/* Back link (blue, matching the ui_2 design) */
 .st-key-govuk_back_link {
   margin-top: 1rem;
 }
@@ -676,28 +676,22 @@ div[data-testid="stHorizontalBlock"]:has(.st-key-service_navigation) {
 }
 
 .st-key-govuk_back_link [data-testid="stPageLink-NavLink"] p {
-  color: var(--gds-text);
+  color: var(--gds-link);
   font-size: 1rem;
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
 
-.st-key-govuk_back_link [data-testid="stPageLink-NavLink"] p::before {
-  content: "";
-  display: inline-block;
-  width: 0.45em;
-  height: 0.45em;
-  margin-right: 0.45em;
-  border-left: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(45deg);
-  vertical-align: 0.05em;
+.st-key-govuk_back_link [data-testid="stPageLink-NavLink"]:hover p {
+  color: var(--gds-link-hover);
+  text-decoration-thickness: 3px;
 }
 
 /* Summary list */
 .govuk-summary-list {
   margin: 0.5rem 0 0;
-  padding: 0;
+  /* Overrides the list indent Streamlit applies inside st.html */
+  padding: 0 !important;
   max-width: 48rem;
 }
 
@@ -717,6 +711,210 @@ div[data-testid="stHorizontalBlock"]:has(.st-key-service_navigation) {
 
 .govuk-summary-list__row dd {
   margin: 0;
+}
+
+/* Consultation detail page */
+.govuk-heading-l {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.15;
+  margin: 1.75rem 0 0.5rem;
+  padding: 0;
+}
+
+.govuk-heading-m {
+  font-size: 1.4rem;
+  font-weight: 700;
+  margin: 0.5rem 0 0.5rem;
+  padding: 0;
+}
+
+/* Case details: compact two-column summary lists */
+.govuk-summary-list--case {
+  max-width: none;
+  margin: 0;
+}
+
+.govuk-summary-list--case .govuk-summary-list__row {
+  grid-template-columns: 13rem 1fr;
+  gap: 1rem;
+  padding: 0.45rem 0;
+}
+
+/* (i) icon with a CSS-only tooltip shown on hover or keyboard focus */
+.govuk-info {
+  position: relative;
+  display: inline-block;
+  margin-left: 0.3rem;
+  vertical-align: middle;
+  cursor: help;
+}
+
+.govuk-info__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 2px solid var(--gds-text);
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.govuk-info__text {
+  position: absolute;
+  z-index: 10;
+  top: 1.6rem;
+  left: 0;
+  width: max-content;
+  max-width: 22rem;
+  padding: 0.4rem 0.6rem;
+  background: #ffffff;
+  border: 2px solid var(--gds-text);
+  font-size: 0.95rem;
+  font-weight: 400;
+  white-space: normal;
+  visibility: hidden;
+}
+
+.govuk-info:hover .govuk-info__text,
+.govuk-info:focus .govuk-info__text {
+  visibility: visible;
+}
+
+.govuk-info:focus {
+  outline: 3px solid var(--gds-focus);
+}
+
+/* Let tooltips overflow the st.html container instead of being clipped */
+div[data-testid="stHtml"] {
+  overflow: visible !important;
+}
+
+/* GOV.UK table */
+.govuk-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 1.1rem;
+}
+
+.govuk-table th {
+  background: var(--gds-muted);
+  text-align: left;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 0.5rem 0.75rem;
+}
+
+.govuk-table td {
+  border-bottom: 1px solid #b1b4b6;
+  padding: 0.6rem 0.75rem;
+  vertical-align: top;
+}
+
+/* Potential trigger(s) result boxes */
+.govuk-trigger {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 34rem;
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.75rem 1rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.govuk-trigger--none {
+  background: #e2f2e7;
+  border: 2px solid var(--gds-success);
+}
+
+.govuk-trigger--detected {
+  background: #fbe5e1;
+  border: 2px solid var(--gds-error);
+  color: var(--gds-error);
+}
+
+.govuk-trigger__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  font-size: 1.1rem;
+  color: #ffffff;
+  background: var(--gds-success);
+  border-radius: 50%;
+}
+
+.govuk-trigger--detected .govuk-trigger__icon {
+  background: var(--gds-error);
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  padding-top: 0.3rem;
+}
+
+.govuk-source {
+  font-size: 1.1rem;
+  margin: 0.25rem 0 0;
+  word-break: break-word;
+}
+
+/* Historical judgement and system recommendation panels */
+.govuk-judgement-panel {
+  background: var(--gds-muted);
+  padding: 0.75rem 1rem;
+  margin: 0 0 0.75rem;
+}
+
+.govuk-judgement-panel__caption {
+  font-weight: 700;
+  font-size: 1rem;
+  margin: 0;
+}
+
+.govuk-judgement-panel__title {
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin: 0 0 0.4rem;
+}
+
+.govuk-judgement-panel .govuk-body {
+  margin: 0 0 0.25rem;
+}
+
+/* GOV.UK error summary for the review form */
+.govuk-error-summary {
+  border: 5px solid var(--gds-error);
+  padding: 1rem 1.25rem;
+  margin: 0.75rem 0;
+}
+
+.govuk-error-summary h2 {
+  font-size: 1.5rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+
+.govuk-error-summary li {
+  color: var(--gds-error);
+  font-weight: 700;
+}
+
+/* Review form labels */
+[data-testid="stForm"] [data-testid="stWidgetLabel"] p {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+[data-testid="stForm"] [role="radiogroup"] label p,
+[data-testid="stForm"] textarea,
+[data-testid="stForm"] button[kind="primaryFormSubmit"] p {
+  font-size: 1.1rem;
 }
 
 pre {
