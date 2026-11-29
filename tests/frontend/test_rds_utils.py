@@ -90,6 +90,7 @@ class TestInsertReview(unittest.TestCase):
             username="user1",
             consultation_id="consultation-1",
             run_id="run-1",
+            agree_disagree="agree",
             review="Looks good",
         )
 
@@ -97,14 +98,28 @@ class TestInsertReview(unittest.TestCase):
         self.assertEqual(
             query,
             sql.SQL(
-                "INSERT INTO {} (username, consultation_id, run_id, review) "
-                "VALUES (%s, %s, %s, %s) RETURNING id"
+                "INSERT INTO {} (username, consultation_id, run_id, agree_disagree, review) "
+                "VALUES (%s, %s, %s, %s, %s) RETURNING id"
             ).format(sql.Identifier(table_name)),
         )
-        self.assertEqual(params, ("user1", "consultation-1", "run-1", "Looks good"))
+        self.assertEqual(params, ("user1", "consultation-1", "run-1", "agree", "Looks good"))
         self.assertEqual(result, 123)
         connection.cursor.assert_called_once_with(row_factory=rds_utils.dict_row)
         connection.commit.assert_not_called()
+
+    def test_insert_rejects_unknown_agree_disagree(self):
+        connection = MagicMock()
+        with self.assertRaises(ValueError):
+            rds_utils.insert_review(
+                connection,
+                table_name="reviews",
+                username="user1",
+                consultation_id="consultation-1",
+                run_id="run-1",
+                agree_disagree="maybe",
+                review="Unsure",
+            )
+        connection.cursor.assert_not_called()
 
 
 if __name__ == "__main__":

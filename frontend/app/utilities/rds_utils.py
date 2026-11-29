@@ -137,6 +137,7 @@ def create_table(
 	                "username": "TEXT NOT NULL",
 	                "consultation_id": "TEXT NOT NULL",
 	                "run_id": "TEXT NOT NULL",
+	                "agree_disagree": "TEXT NOT NULL CHECK (agree_disagree IN ('agree', 'disagree'))",
 	                "review": "TEXT NOT NULL",
 	                "created_at": "TIMESTAMPTZ NOT NULL DEFAULT now()",
 	            },
@@ -178,6 +179,7 @@ def insert_review(
 	username: str,
 	consultation_id: str,
 	run_id: str,
+	agree_disagree: str,
 	review: str,
 ) -> int:
 	"""Insert a review and return its generated ID; the caller commits it.
@@ -185,15 +187,18 @@ def insert_review(
 	The table must exist with an auto-generated integer id and a created_at default. 
 	username must exist in the authentication table; pass the signed-in st.session_state["username"], not a form value. 
 	Pass the run_id of the consultation run the reviewer was shown, so the review stays tied to that run after a re-import. 
+	agree_disagree must be 'agree' or 'disagree' (whether the reviewer agrees with the system's recommendation). 
 	Use a connection context manager to commit or roll back.
 	"""
 
+	if agree_disagree not in {"agree", "disagree"}:
+		raise ValueError("agree_disagree must be 'agree' or 'disagree'")
 	query = sql.SQL(
-		"INSERT INTO {} (username, consultation_id, run_id, review) "
-		"VALUES (%s, %s, %s, %s) RETURNING id"
+		"INSERT INTO {} (username, consultation_id, run_id, agree_disagree, review) "
+		"VALUES (%s, %s, %s, %s, %s) RETURNING id"
 	).format(sql.Identifier(table_name))
 	with connection.cursor(row_factory=dict_row) as cursor:
-		cursor.execute(query, (username, consultation_id, run_id, review))
+		cursor.execute(query, (username, consultation_id, run_id, agree_disagree, review))
 		row = cursor.fetchone()
 		if row is None:
 			raise RuntimeError("The review insert did not return an ID")
