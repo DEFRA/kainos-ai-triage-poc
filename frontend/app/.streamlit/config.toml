@@ -2,3 +2,11 @@
 [theme]
 # The GDS stylesheet is light only; this stops dark-mode browsers rendering dark tables and widgets
 base = "light"
+# Same GOV.UK font stack as the stylesheet, for text Streamlit draws itself, such as st.dataframe
+font = "arial, sans-serif"
+# GOV.UK uses square corners; this covers elements the stylesheet can't reach, such as st.dataframe
+baseRadius = "none"
+# GOV.UK table colours for st.dataframe, which draws on a canvas that CSS can't style
+dataframeHeaderBackgroundColor = "#f3f2f1"
+dataframeHeaderTextColor = "#0b0c0c"
+dataframeBorderColor = "#b1b4b6"

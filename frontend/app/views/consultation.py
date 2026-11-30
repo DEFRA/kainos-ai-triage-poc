@@ -8,13 +8,15 @@ import psycopg
 import streamlit as st
 from botocore.exceptions import BotoCoreError, ClientError
 from streamlit_folium import st_folium
+
+from components.auth import USERNAME_KEY
 from utilities.consultation_detail_queries import get_consultation_detail
 from utilities.consultation_queries import PLACEHOLDER, SELECTED_CONSULTATION_KEY
 from utilities.review_queries import save_review
 from utilities.s3_utils import create_presigned_view_url, create_s3_client
 
-# Answers to "Would you keep the system's recommendation?" -> reviews.agree_disagree
-KEEP_RECOMMENDATION_OPTIONS = {
+# Answers to "Do you agree with the system's recommendation?" -> reviews.agree_disagree
+AGREE_OPTIONS = {
     "No - the evidence does not support this recommendation": "disagree",
     "Yes - the evidence supports this recommendation": "agree",
 }
@@ -28,7 +30,7 @@ CASE_DETAILS_RIGHT = ("Coordinates", "Proposal")
 
 
 def _info(text: str) -> str:
-    """An (i) icon that shows text on hover or keyboard focus, using CSS only"""
+    """An (i) icon that shows text on hover or keyboard focus, using CSS only."""
     return (
         f'<span class="govuk-info" tabindex="0" aria-label="{escape(text, quote=True)}">'
         '<span class="govuk-info__icon" aria-hidden="true">i</span>'
@@ -87,7 +89,7 @@ def _documents_table(documents: list[dict[str, Any]]) -> None:
         column_config={"View": st.column_config.LinkColumn("View", display_text="View document")},
     )
     if links_unavailable:
-        st.html('<p class="govuk-hint">Document links are unavailable: the app could not sign them with AWS credentials</p>')
+        st.html('<p class="govuk-hint">Document links are unavailable because the app could not sign them with AWS credentials.</p>')
 
 
 def _site_map(polygon: list[list[float]], consultation_id: str) -> None:
@@ -98,7 +100,8 @@ def _site_map(polygon: list[list[float]], consultation_id: str) -> None:
     latitudes, longitudes = [point[0] for point in polygon], [point[1] for point in polygon]
     site_map.fit_bounds([[min(latitudes), min(longitudes)], [max(latitudes), max(longitudes)]])
     # returned_objects=[] stops map panning and zooming from rerunning the page
-    st_folium(site_map, height=600, use_container_width=True, returned_objects=[], key=f"site_map_{consultation_id}")
+    with st.container(key="site_map"):
+        st_folium(site_map, height=600, use_container_width=True, returned_objects=[], key=f"site_map_{consultation_id}")
 
 
 def _irz_table(rows: list[dict[str, str]]) -> str:
@@ -132,9 +135,13 @@ st.query_params["consultation_id"] = consultation_id
 
 # GOV.UK back link; the list page restores its page number from session state
 with st.container(key="govuk_back_link"):
-    st.page_link("views/consultations.py", label="Back to All Consultations")
+    st.page_link("views/consultations.py", label="Back to all consultations")
 
-detail = get_consultation_detail(consultation_id)
+try:
+    detail = get_consultation_detail(consultation_id)
+except psycopg.Error:
+    st.error("This consultation could not be loaded. Try again, or contact an administrator if it keeps happening.")
+    st.stop()
 # Unknown ID, e.g. an edited URL or a consultation removed from the database
 if detail is None:
     st.html(
@@ -156,8 +163,8 @@ left_column, right_column = st.columns(2, gap="large")
 left_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_LEFT]))
 right_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_RIGHT]))
 
-# LPA Website Document Retrieval: every document is treated as relevant for now
-st.html('<h2 class="govuk-heading-l">LPA Website Document Retrieval</h2><h3 class="govuk-heading-m">Relevant documents</h3>')
+# LPA website document retrieval: every document is treated as relevant for now
+st.html('<h2 class="govuk-heading-l">LPA website document retrieval</h2><h3 class="govuk-heading-m">Relevant documents</h3>')
 if detail["documents"]:
     _documents_table(detail["documents"])
 else:
@@ -202,19 +209,19 @@ st.html(
 )
 
 if st.session_state.pop(REVIEW_SAVED_KEY, None) == detail["consultation_id"]:
-    st.success("Your review has been saved")
+    st.success("Your review has been saved.")
 
 form_version = st.session_state.get(REVIEW_FORM_VERSION_KEY, 0)
 with st.form(f"review_form_{form_version}", border=False):
-    keep_recommendation = st.radio("Would you keep the system's recommendation?", list(KEEP_RECOMMENDATION_OPTIONS), index=None)
+    agreement = st.radio("Do you agree with the system's recommendation?", list(AGREE_OPTIONS), index=None)
     reason_column, submit_column = st.columns([5, 1], vertical_alignment="bottom")
     review_text = reason_column.text_area("Why did you choose this option?", placeholder="Add details here", height=80)
     submitted = submit_column.form_submit_button("Submit review", type="primary", width="stretch")
 
 if submitted:
     errors = []
-    if keep_recommendation is None:
-        errors.append("Select whether you would keep the system's recommendation")
+    if agreement is None:
+        errors.append("Select whether you agree with the system's recommendation")
     if not (review_text or "").strip():
         errors.append("Enter why you chose this option")
     if errors:
@@ -228,11 +235,15 @@ if submitted:
         try:
             save_review(
                 # The signed-in user, never a form value
-                username=st.session_state["username"],
+                username=st.session_state[USERNAME_KEY],
                 consultation_id=detail["consultation_id"],
                 # The run the reviewer was shown, so the review stays tied to it after a re-import
                 run_id=detail["run_id"],
-                agree_disagree=KEEP_RECOMMENDATION_OPTIONS[keep_recommendation],
+                job_id=detail["job_id"],
+                # Kept on the review, as a re-import replaces this run's run.json
+                system_recommendation=detail["decision"]["classification"],
+                system_confidence=detail["decision"]["confidence"],
+                agree_disagree=AGREE_OPTIONS[agreement],
                 review=review_text.strip(),
             )
         except psycopg.Error:

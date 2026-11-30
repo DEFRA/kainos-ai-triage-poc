@@ -1,6 +1,6 @@
-"""Read-only queries and data shaping for the consultation detail page
+"""Read-only queries and data shaping for the consultation detail page.
 
-All fields come from consultations.run_json (the run.json imported from S3) unless stated otherwise
+All fields come from consultations.run_json (the run.json imported from S3) unless stated otherwise.
 """
 
 from typing import Any, Optional
@@ -9,8 +9,8 @@ from urllib.parse import urlparse
 import streamlit as st
 from pyproj import Transformer
 
-from utilities.consultation_queries import JUDGEMENT_LABELS, PLACEHOLDER, connect_to_database, format_date
-from utilities.rds_utils import fetch_rows
+from utilities.consultation_queries import JUDGEMENT_LABELS, PLACEHOLDER, format_date
+from utilities.rds_utils import connect_to_database, fetch_rows
 
 # run.json stage_outputs.document_screening.document_findings.scale_and_type_of_development keys
 # -> IRZ consultation type names ("all_consultations" is deliberately excluded)
@@ -39,6 +39,8 @@ SELECT
     -- consultations.consultation_id and run_id, copied from run.json top-level "consultation_id" and "run_id"
     c.consultation_id,
     c.run_id,
+    -- consultations.job_id: the S3 job folder the run was imported from
+    c.job_id,
     -- run.json: stage_outputs.case_intake.lpa_reference_id (value, evidence)
     c.run_json #> '{stage_outputs,case_intake,lpa_reference_id}' AS reference,
     -- run.json: stage_outputs.case_intake.lpa_name (value, evidence)
@@ -79,7 +81,7 @@ WHERE c.consultation_id = %s
 
 
 def _safe_url(value: Any) -> Optional[str]:
-    """Return the URL only if it is http(s), since it comes from model output"""
+    """Return the URL only if it is http(s), since it comes from model output."""
     if not isinstance(value, str):
         return None
     url = value.strip()
@@ -170,7 +172,7 @@ def _polygon_lat_lon(polygon: Any) -> Optional[list[list[float]]]:
 
 @st.cache_data(ttl=60)
 def get_consultation_detail(consultation_id: str) -> Optional[dict[str, Any]]:
-    """Everything shown on the consultation detail page, or None if the consultation doesn't exist"""
+    """Everything shown on the consultation detail page, or None if the consultation doesn't exist."""
     with connect_to_database() as connection:
         rows = fetch_rows(connection, _DETAIL_QUERY, (consultation_id,))
     if not rows:
@@ -200,6 +202,7 @@ def get_consultation_detail(consultation_id: str) -> Optional[dict[str, Any]]:
     return {
         "consultation_id": row["consultation_id"],
         "run_id": row["run_id"],
+        "job_id": row["job_id"],
         "case_details": case_details,
         "lpa_website": _safe_url(row["lpa_website"]),
         "documents": documents,
@@ -213,4 +216,6 @@ def get_consultation_detail(consultation_id: str) -> Optional[dict[str, Any]]:
         "confidence": row["confidence"].capitalize() if row["confidence"] else PLACEHOLDER,
         # run.json decision has no single reason field (only a checklist)
         "reason": PLACEHOLDER,
+        # Raw run.json stage_outputs.decision values, saved with a review as what the reviewer was shown
+        "decision": {"classification": row["classification"], "confidence": row["confidence"]},
     }

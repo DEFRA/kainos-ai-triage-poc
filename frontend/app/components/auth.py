@@ -1,12 +1,16 @@
 import hashlib
 import hmac
 import os
+
 import psycopg
 import streamlit as st
-from components.gds_service_toolkit_ui import apply_gds_styles
-from utilities.rds_utils import create_db_connection
 
-SERVICE_NAME = "AI Assistant for Planning Consultation Triage (PoC)"
+from components.gds_service_toolkit_ui import SERVICE_NAME
+from utilities.rds_utils import connect_to_database, fetch_rows
+
+# Session state keys set at sign-in; clearing session state signs the user out
+AUTHENTICATED_KEY = "authenticated"
+USERNAME_KEY = "username"
 
 ABOUT_PROTOTYPE_HTML = """
 <div class="login-about">
@@ -65,28 +69,20 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def authenticate_user(username: str, password: str) -> bool:
-    """Look up a user in RDS and verify their password without committing."""
-    with create_db_connection(
-        host=os.environ["DB_HOST"],
-        dbname=os.environ["DB_NAME"],
-        user=os.environ["DB_USER"],
-        password=os.environ["DB_PASSWORD"],
-        port=int(os.environ.get("DB_PORT", "5432")),
-    ) as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT password FROM authentication WHERE username = %s", (username,))
-            row = cursor.fetchone()
+    """Look up a user in the authentication table and verify their password without committing."""
+    with connect_to_database() as connection:
+        rows = fetch_rows(connection, "SELECT password FROM authentication WHERE username = %s", (username,))
+    row = rows[0] if rows else None
 
     stored_hash = row["password"] if row else f"scrypt${'00' * 16}${'00' * 32}"
     return verify_password(password, stored_hash) and row is not None
 
 
 def require_login() -> None:
-    # Signed-in users see the app; sign-out is rendered in the service navigation by the router
-    if st.session_state.get("authenticated"):
+    # Signed-in users see the app; the router applies the styles and renders sign-out in the service navigation
+    if st.session_state.get(AUTHENTICATED_KEY):
         return
 
-    apply_gds_styles()
     st.html(f'<div class="login-header">{SERVICE_NAME}</div>')
     about_column, sign_in_column = st.columns([3, 2], gap="large")
 
@@ -104,11 +100,11 @@ def require_login() -> None:
             try:
                 authenticated = authenticate_user(username, password)
             except (KeyError, ValueError, psycopg.Error):
-                st.error("Sign-in is temporarily unavailable. Please contact an administrator.")
+                st.error("Sign-in is unavailable. Try again, or contact an administrator if it keeps happening.")
                 st.stop()
             if authenticated:
-                st.session_state["authenticated"] = True
-                st.session_state["username"] = username
+                st.session_state[AUTHENTICATED_KEY] = True
+                st.session_state[USERNAME_KEY] = username
                 st.rerun()
             st.error("Incorrect username or password.")
     st.stop()

@@ -18,9 +18,8 @@ def create_s3_client(
 
 def create_presigned_view_url(s3_client: Any, bucket: str, key: str, expires_in: int = 600) -> str:
     """
-    Approach used by the consultation detail page
-
     Return a short-lived URL (10 minutes by default) that opens the S3 object in a new browser tab rather than downloading it.
+
     Sends the browser directly to the S3 object.
     User doesn't need S3 credentials:
         The presigned URL temporarily grants access using the app's permissions.
@@ -37,7 +36,7 @@ def create_presigned_view_url(s3_client: Any, bucket: str, key: str, expires_in:
 
     Platform Engineer response:
     Short answer: yes, presigned URLs will work.
-    The user doesn't need AWS credentials to access it
+    The user doesn't need AWS credentials to access it.
     Their browser downloads straight from S3 over HTTPS. Nothing in our bucket setup blocks that: there's no bucket policy, and the bucket stays private.
     I've already given the app's ECS task role S3 read access, so you don't need to change anything there.
 
@@ -67,7 +66,7 @@ def create_presigned_view_url(s3_client: Any, bucket: str, key: str, expires_in:
         Params={
             "Bucket": bucket,
             "Key": key,
-            # inline plus a real content type lets the browser show PDFs in the new tab
+            # An inline disposition plus a real content type lets the browser show PDFs in the new tab
             "ResponseContentDisposition": f"inline; filename*=UTF-8''{quote(filename, safe='')}",
             "ResponseContentType": mimetypes.guess_type(filename)[0] or "application/octet-stream",
         },
