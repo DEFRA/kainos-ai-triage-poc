@@ -38,8 +38,6 @@ If it is, answer every category for **what this application changes or seeks app
 - Temporary construction activity, such as construction dust, is not on its own a reason to select Air Pollution.
 - When facts are missing, infer from the proposal description and application type as a caseworker would, and reflect the uncertainty in `confidence`. Do not leave a category unanswered.
 
-Do not overthink. Each category needs a clear, practical judgement, not an exhaustive analysis.
-
 ## Confidence
 
 - `high`: the context clearly states what is needed to decide.

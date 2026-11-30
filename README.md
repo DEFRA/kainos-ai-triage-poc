@@ -505,8 +505,14 @@ its best and most versatile land overlap to the model with
 [answer_irz_category.md](backend/src/spatial_screening/prompts/answer_irz_category.md). To try a
 prompt or model on stored runs without the IRZ endpoint, LPA or document calls, download the
 `run.json` files and run
-`uv run python tests/backend/replay_irz_answers.py <runs directory> <output directory> [--model-config <yaml>]`.
+`uv run python tests/backend/replay_irz_answers.py <runs directory> <output directory> [--model-config <yaml>] [--cp]`.
 This makes one live model call per run and scores the new answers with the flagged decision.
+
+[s3_spatial_agent_cp.py](backend/src/spatial_screening/implementations/s3_spatial_agent_cp.py)
+is the same agent using [answer_irz_category_cp.md](backend/src/spatial_screening/prompts/answer_irz_category_cp.md),
+which also sends the site's strategic solutions (`gis_ref` and `guidance`) and asks the model whether
+each one applies. Its result adds `strategic_solution_answers`, and low-confidence answers also set
+`human_review_required`. With `--cp`, the replay script uses this prompt and the `_cp` decision.
 
 ```python
 from backend.src.spatial_screening.implementations.s3_spatial_agent import (
@@ -546,9 +552,18 @@ except that amendment (1c), conditions (1d) and pre-application (1e) are returne
 and do not affect `classification` or `confidence`. Flags also accept an `unclear` signal.
 [s3_decision_agent_old.py](backend/src/decision/implementations/s3_decision_agent_old.py) keeps the
 previous behaviour, where every checklist item decides the classification.
+[s3_decision_agent_cp.py](backend/src/decision/implementations/s3_decision_agent_cp.py) is the flagged
+decision with strategic solutions counted under 1k: 1k is `yes` when any IRZ category answer is above
+zero or any strategic solution applies. It requires `spatial_screening.strategic_solution_answers`
+(an empty list when there are none).
 
-To compare both decision implementations on stored runs without model or external calls, download
+[s3_orchestrator_cp.py](backend/orchestrator/implementations/s3_orchestrator_cp.py) is the S3
+orchestrator wired to the `_cp` spatial and decision implementations; it exposes the same
+`run_s3_consultation`, so switching is an import change.
+
+To compare the decision implementations on stored runs without model or external calls, download
 the `run.json` files and run `uv run python tests/backend/rescore_decisions.py <runs directory>`.
+The `_cp` decision is included when every run has strategic-solution answers.
 
 ```python
 from backend.src.decision.implementations.s3_decision_agent import run_s3_decision

@@ -29,6 +29,7 @@ if str(project_root) not in sys.path:
 from backend.orchestrator.tools.utilities import build_decision_input
 from backend.src.decision.tools.decision import run_decision
 from backend.src.decision.tools.flagged_decision import run_decision_with_flags
+from backend.src.decision.tools.flagged_decision_cp import run_decision_with_flags_cp
 
 
 IMPLEMENTATIONS = {
@@ -65,6 +66,11 @@ def load_decision_inputs(runs_directory: Path) -> tuple[list[dict], list[str]]:
         except (KeyError, TypeError) as error:
             skipped.append(f"{run_path.parent.name}: {type(error).__name__}: {error}")
             continue
+        # Present only in runs from the _cp spatial implementation.
+        if "strategic_solution_answers" in stage_outputs["spatial_screening"]:
+            decision_input["spatial_screening"]["strategic_solution_answers"] = (
+                stage_outputs["spatial_screening"]["strategic_solution_answers"]
+            )
         cases.append({
             "consultation_id": run.get("consultation_id") or run_path.parent.name,
             "ground_truth": ground_truth,
@@ -122,7 +128,13 @@ def main() -> None:
         raise SystemExit(f"Not a directory: {runs_directory}")
     cases, skipped = load_decision_inputs(runs_directory)
     print(f"{len(cases)} runs with decision inputs; {len(skipped)} skipped.")
-    for name, decide in IMPLEMENTATIONS.items():
+    implementations = dict(IMPLEMENTATIONS)
+    if cases and all(
+        "strategic_solution_answers" in case["decision_input"]["spatial_screening"]
+        for case in cases
+    ):
+        implementations["cp (flags; strategic solutions in 1k)"] = run_decision_with_flags_cp
+    for name, decide in implementations.items():
         print(f"\n{name}")
         score(cases, decide)
 

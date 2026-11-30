@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+from backend.orchestrator.implementations import s3_orchestrator_cp
 from backend.orchestrator.implementations.s3_orchestrator import run_s3_consultation
 
 
@@ -207,6 +208,47 @@ class S3OrchestratorTests(unittest.TestCase):
     def test_rejects_empty_bucket(self):
         with self.assertRaisesRegex(ValueError, "bucket"):
             self.run_consultation(bucket=" ")
+
+
+class S3OrchestratorCPTests(unittest.TestCase):
+    def test_cp_stages_are_used_and_strategic_answers_reach_the_decision(self):
+        self.assertEqual(
+            s3_orchestrator_cp.run_s3_spatial_screening.__module__,
+            "backend.src.spatial_screening.implementations.s3_spatial_agent_cp",
+        )
+        self.assertEqual(
+            s3_orchestrator_cp.run_s3_decision.__module__,
+            "backend.src.decision.implementations.s3_decision_agent_cp",
+        )
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config_path = Path(directory.name) / "orchestrator.yaml"
+        config_path.write_text(CONFIG, encoding="utf-8")
+        module = "backend.orchestrator.implementations.s3_orchestrator_cp"
+        strategic_answers = [{"gis_ref": "21401", "applies": True}]
+        self.enterContext(patch(f"{module}.execute_case_intake_stage",
+                                return_value={"email_extraction": case_intake()}))
+        self.enterContext(patch(f"{module}.run_s3_document_screening",
+                                return_value=document_result()))
+        self.enterContext(patch(f"{module}.run_s3_spatial_screening", return_value={
+            **spatial_result(), "strategic_solution_answers": strategic_answers,
+        }))
+        decision = self.enterContext(patch(f"{module}.run_s3_decision",
+                                           return_value={"outcome": "no_objection"}))
+        self.enterContext(patch(f"{module}.upload_json_to_s3", return_value={"key": "unused"}))
+
+        run = s3_orchestrator_cp.run_s3_consultation(
+            email_file_path="email.eml", consultation_id="C-1",
+            intake_prompt_path="intake.md", model_config_path="model.yaml",
+            bucket="bucket", prefix="run-1", implementation_config_path=config_path,
+            s3_client=Mock(),
+        )
+
+        self.assertEqual(run["errors"], [])
+        decision_input = decision.call_args.args[0]
+        self.assertEqual(
+            decision_input["spatial_screening"]["strategic_solution_answers"], strategic_answers
+        )
 
 
 if __name__ == "__main__":
