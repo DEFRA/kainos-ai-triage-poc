@@ -44,6 +44,8 @@ for ground_truth in ("necessary", "unnecessary"):
                 "error_message": None,
                 "run_id": None,
                 "email_file": email_file_path.name,
+                "checklist_yes": None,
+                "flags_yes": None,
             }
             try:
                 run = run_s3_consultation(
@@ -56,7 +58,14 @@ for ground_truth in ("necessary", "unnecessary"):
                     s3_client=s3_client,
                 )
                 row["run_id"] = run["run_id"]
-                row["predicted"] = run["stage_outputs"]["decision"].get("classification")
+                decision = run["stage_outputs"]["decision"]
+                row["predicted"] = decision.get("classification")
+                row["checklist_yes"] = ",".join(
+                    item["guidance_id"] for item in decision.get("checklist", []) if item["answer"]
+                )
+                row["flags_yes"] = ",".join(
+                    item["guidance_id"] for item in decision.get("flags", []) if item["answer"]
+                )
                 row["consultation_date"] = run["stage_outputs"]["case_intake"]["consultation_date"].get("value")
                 row["lpa_authority"] = run["stage_outputs"]["case_intake"]["lpa_name"].get("value")
                 if run["errors"]:
@@ -70,7 +79,7 @@ for ground_truth in ("necessary", "unnecessary"):
 with results_path.open("w", newline="", encoding="utf-8") as file:
     writer = csv.DictWriter(
         file,
-        fieldnames=["consultation_id", "ground_truth", "predicted", "consultation_date", "lpa_authority", "error_message", "run_id", "email_file"],
+        fieldnames=["consultation_id", "ground_truth", "predicted", "consultation_date", "lpa_authority", "error_message", "run_id", "email_file", "checklist_yes", "flags_yes"],
     )
     writer.writeheader()
     writer.writerows(rows)

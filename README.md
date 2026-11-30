@@ -500,6 +500,14 @@ performs the same IRZ spatial screening sequence as the
 and stores the complete result in S3. The orchestrator still uses the local IRZ
 code agent.
 
+Both agents send the IRZ categories, the consultation context, the site's settlement type and
+its best and most versatile land overlap to the model with
+[answer_irz_category.md](backend/src/spatial_screening/prompts/answer_irz_category.md). To try a
+prompt or model on stored runs without the IRZ endpoint, LPA or document calls, download the
+`run.json` files and run
+`uv run python tests/backend/replay_irz_answers.py <runs directory> <output directory> [--model-config <yaml>]`.
+This makes one live model call per run and scores the new answers with the flagged decision.
+
 ```python
 from backend.src.spatial_screening.implementations.s3_spatial_agent import (
   run_s3_spatial_screening,
@@ -532,8 +540,15 @@ and chains the original cause.
 ### S3 decision
 
 The standalone [S3 decision implementation](backend/src/decision/implementations/s3_decision_agent.py)
-runs the same deterministic rules as the [decision module](backend/src/decision/implementations/decision_module.py)
-and writes `<prefix>/decision.json` to S3. Its inputs are the stage outputs passed by the caller.
+writes `<prefix>/decision.json` to S3. Its inputs are the stage outputs passed by the caller. It
+uses the same deterministic rules as the [decision module](backend/src/decision/implementations/decision_module.py),
+except that amendment (1c), conditions (1d) and pre-application (1e) are returned under `flags`
+and do not affect `classification` or `confidence`. Flags also accept an `unclear` signal.
+[s3_decision_agent_old.py](backend/src/decision/implementations/s3_decision_agent_old.py) keeps the
+previous behaviour, where every checklist item decides the classification.
+
+To compare both decision implementations on stored runs without model or external calls, download
+the `run.json` files and run `uv run python tests/backend/rescore_decisions.py <runs directory>`.
 
 ```python
 from backend.src.decision.implementations.s3_decision_agent import run_s3_decision

@@ -2,6 +2,7 @@ import copy
 import unittest
 
 from backend.src.decision.implementations.decision_module import run_decision
+from backend.src.decision.tools.flagged_decision import run_decision_with_flags
 
 
 class DecisionModuleTests(unittest.TestCase):
@@ -253,6 +254,54 @@ class DecisionModuleTests(unittest.TestCase):
                 inputs["document_screening"]["amendment"][field] = value
                 with self.assertRaises(ValueError):
                     run_decision(inputs)
+
+
+class FlaggedDecisionTests(unittest.TestCase):
+    setUp = DecisionModuleTests.setUp
+
+    def test_flags_do_not_change_classification(self):
+        self.inputs["document_screening"]["amendment"]["classification"] = "yes"
+        self.inputs["case_intake"]["conditions"]["classification"] = "yes"
+        self.inputs["case_intake"]["pre_application"]["classification"] = "yes"
+        original = copy.deepcopy(self.inputs)
+
+        result = run_decision_with_flags(self.inputs)
+
+        self.assertEqual(result["classification"], "unnecessary")
+        self.assertEqual([item["guidance_id"] for item in result["checklist"]], [
+            "1b", "1f", "1g", "1h", "1i", "1j", "1k",
+        ])
+        self.assertEqual([(item["guidance_id"], item["answer"]) for item in result["flags"]], [
+            ("1c", True), ("1d", True), ("1e", True),
+        ])
+        self.assertEqual(result["flags"][0]["evidence"][0]["stage"], "document_screening")
+        self.assertEqual(self.inputs, original)
+
+    def test_deciding_items_still_make_it_necessary(self):
+        self.inputs["case_intake"]["prior_approval"]["classification"] = "yes"
+        self.inputs["case_intake"]["conditions"]["classification"] = "yes"
+
+        result = run_decision_with_flags(self.inputs)
+
+        self.assertEqual(result["classification"], "necessary")
+        self.assertEqual(result["confidence"], "high")
+
+    def test_unclear_flag_is_recorded(self):
+        self.inputs["case_intake"]["conditions"]["classification"] = "unclear"
+
+        result = run_decision_with_flags(self.inputs)
+
+        conditions = result["flags"][1]
+        self.assertEqual(conditions["guidance_id"], "1d")
+        self.assertFalse(conditions["answer"])
+        self.assertTrue(conditions["unclear"])
+        self.assertEqual(result["classification"], "unnecessary")
+
+    def test_unclear_deciding_signal_is_still_rejected(self):
+        self.inputs["case_intake"]["prior_approval"]["classification"] = "unclear"
+
+        with self.assertRaisesRegex(ValueError, "prior_approval"):
+            run_decision_with_flags(self.inputs)
 
 
 if __name__ == "__main__":

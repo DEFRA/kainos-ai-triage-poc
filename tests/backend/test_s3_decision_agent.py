@@ -14,7 +14,7 @@ class S3DecisionAgentTests(unittest.TestCase):
         self.s3.put_object.return_value = {"VersionId": "version-1"}
 
     def test_stores_decision_under_prefix_and_returns_storage(self):
-        with patch(f"{DECISION_MODULE}.run_decision", return_value=dict(RESULT)) as decision:
+        with patch(f"{DECISION_MODULE}.run_decision_with_flags", return_value=dict(RESULT)) as decision:
             result = run_s3_decision(
                 {"case_intake": {}},
                 bucket="bucket",
@@ -38,7 +38,7 @@ class S3DecisionAgentTests(unittest.TestCase):
 
     def test_upload_failure_raises_runtime_error(self):
         self.s3.put_object.side_effect = RuntimeError("denied")
-        with patch(f"{DECISION_MODULE}.run_decision", return_value=dict(RESULT)):
+        with patch(f"{DECISION_MODULE}.run_decision_with_flags", return_value=dict(RESULT)):
             with self.assertRaisesRegex(RuntimeError, "decision result"):
                 run_s3_decision({}, bucket="bucket", prefix="run-1/decision", s3_client=self.s3)
 

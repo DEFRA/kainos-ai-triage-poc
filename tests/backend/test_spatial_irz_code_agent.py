@@ -149,9 +149,9 @@ class IRZCodeSpatialAgentTests(unittest.TestCase):
 		self.assertEqual(
 			context_in_prompt["spatial_screening"]["settlement_type"], "urban"
 		)
-		self.assertNotIn(
-			"best_and_most_versatile_land_intersects",
-			context_in_prompt["spatial_screening"],
+		self.assertEqual(
+			set(context_in_prompt["spatial_screening"]["best_and_most_versatile_land"]),
+			{"intersects", "overlap_area_hectares"},
 		)
 		self.assertNotIn(
 			"protected_landscape_intersects",

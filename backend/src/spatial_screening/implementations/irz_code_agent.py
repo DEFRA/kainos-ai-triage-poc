@@ -101,6 +101,10 @@ def run_irz_code_spatial_screening(
 	model_context["spatial_screening"] = {
 		**spatial_context,
 		"settlement_type": urban_rural_check["classification"],
+		"best_and_most_versatile_land": {
+			"intersects": best_and_most_versatile_land_check["intersects"],
+			"overlap_area_hectares": best_and_most_versatile_land_check["overlap_area_hectares"],
+		},
 	}
 	print("[spatial screening] Starting internal IRZ link retrieval.")
 	internal_link = InternalIRZClient(
