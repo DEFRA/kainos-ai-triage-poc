@@ -40,9 +40,9 @@ variable "nlb_cidr" {
 }
 
 variable "rds_admin_cidrs" {
-  description = "Defra laptop ranges allowed to reach the frontend RDS on 5432, per CCoE."
+  description = "Defra laptop and OpenVPN (10.211.0.0/20) ranges allowed to reach the frontend RDS on 5432, per CCoE."
   type        = set(string)
-  default     = ["10.144.0.0/16", "10.255.0.0/16"]
+  default     = ["10.144.0.0/16", "10.255.0.0/16", "10.211.0.0/20"]
 }
 
 variable "alb_certificate_arn" {
