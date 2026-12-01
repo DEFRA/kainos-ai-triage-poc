@@ -29,12 +29,14 @@ if str(project_root) not in sys.path:
 from backend.orchestrator.tools.utilities import build_decision_input
 from backend.src.decision.tools.decision import run_decision
 from backend.src.decision.tools.flagged_decision import run_decision_with_flags
-from backend.src.decision.tools.flagged_decision_cp import run_decision_with_flags_cp
+from backend.src.decision.tools.strategic_solution_decision import (
+    run_decision_with_strategic_solutions,
+)
 
 
 IMPLEMENTATIONS = {
-    "old (1c-1e decide)": run_decision,
-    "flags (1c-1e are flags)": run_decision_with_flags,
+    "s3_decision_v1 (1c-1e decide)": run_decision,
+    "s3_decision_v2 (1c-1e are flags)": run_decision_with_flags,
 }
 
 
@@ -66,7 +68,7 @@ def load_decision_inputs(runs_directory: Path) -> tuple[list[dict], list[str]]:
         except (KeyError, TypeError) as error:
             skipped.append(f"{run_path.parent.name}: {type(error).__name__}: {error}")
             continue
-        # Present only in runs from the _cp spatial implementation.
+        # Present only in runs from s3_spatial_screening_v3.
         if "strategic_solution_answers" in stage_outputs["spatial_screening"]:
             decision_input["spatial_screening"]["strategic_solution_answers"] = (
                 stage_outputs["spatial_screening"]["strategic_solution_answers"]
@@ -133,7 +135,9 @@ def main() -> None:
         "strategic_solution_answers" in case["decision_input"]["spatial_screening"]
         for case in cases
     ):
-        implementations["cp (flags; strategic solutions in 1k)"] = run_decision_with_flags_cp
+        implementations["s3_decision_v3 (flags; strategic solutions in 1k)"] = (
+            run_decision_with_strategic_solutions
+        )
     for name, decide in implementations.items():
         print(f"\n{name}")
         score(cases, decide)

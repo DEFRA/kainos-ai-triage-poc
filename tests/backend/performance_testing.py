@@ -11,7 +11,7 @@ project_root = next(
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-from backend.orchestrator.implementations.s3_orchestrator import run_s3_consultation
+from backend.orchestrator.implementations.s3_orchestrator_v2 import run_s3_consultation
 from backend.src.utilities.s3_utils import create_s3_client
 
 # Case intake creates its own S3 client, so the profile is also set in the environment.
@@ -23,7 +23,6 @@ bucket = "ai-triage-test"
 run_stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
 test_prefix = f"s3-end-to-end/{run_stamp}"
 model_config_path = project_root / "environment" / "model_configs" / "bedrock-aws-nova-pro.yaml"
-intake_prompt_path = project_root / "backend" / "src" / "case_intake" / "prompts" / "case_intake_extraction.md"
 
 emails_root = project_root / "data" / "emails"  # set to the folder containing necessary/ and unnecessary/
 results_path = project_root / "data" / f"end_to_end_results_{run_stamp}.csv"
@@ -51,7 +50,6 @@ for ground_truth in ("necessary", "unnecessary"):
                 run = run_s3_consultation(
                     email_file_path=email_file_path,
                     consultation_id=consultation_id,
-                    intake_prompt_path=intake_prompt_path,
                     model_config_path=model_config_path,
                     bucket=bucket,
                     prefix=f"{test_prefix}/{ground_truth}/{consultation_id}/{email_file_path.stem}",

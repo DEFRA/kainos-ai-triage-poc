@@ -1,7 +1,8 @@
-"""Run the consultation stages in sequence and store their outputs under S3.
+"""S3 orchestrator v3 (route s3_v3): v2 with strategic solutions judged and counted under 1k.
 
-Uses the copilot-inferred-rules (_cp) spatial and decision implementations:
-strategic solutions are judged in spatial screening and counted under 1k.
+Stages: s3_case_intake_v1 (case_intake_extraction_v2.md), s3_document_screening_v2
+(prioritize_documents_v1.md, screen_documents_v2.md, consolidate_findings_v1.md),
+s3_spatial_screening_v3 and s3_decision_v3. Stage outputs are stored under S3.
 """
 
 from pathlib import Path
@@ -10,14 +11,14 @@ import traceback
 from typing import Any, Optional, Union
 from uuid import uuid4
 
-from backend.src.case_intake.implementations.case_intake_orchestrator import (
+from backend.src.case_intake.implementations.s3_case_intake_v1 import (
     execute_case_intake_stage,
 )
-from backend.src.decision.implementations.s3_decision_agent_cp import run_s3_decision
-from backend.src.document_screening.implementations.s3_document_agent import (
+from backend.src.decision.implementations.s3_decision_v3 import run_s3_decision
+from backend.src.document_screening.implementations.s3_document_screening_v2 import (
     run_s3_document_screening,
 )
-from backend.src.spatial_screening.implementations.s3_spatial_agent_cp import (
+from backend.src.spatial_screening.implementations.s3_spatial_screening_v3 import (
     run_s3_spatial_screening,
 )
 from backend.src.utilities.s3_utils import create_s3_client, upload_json_to_s3
@@ -39,6 +40,16 @@ _DEFAULT_ORCHESTRATOR_CONFIG = (
     / "orchestrator.yaml"
 )
 _RUN_NAME = "run.json"
+_SOURCE_DIRECTORY = Path(__file__).resolve().parents[2] / "src"
+_INTAKE_PROMPT = _SOURCE_DIRECTORY / "case_intake" / "prompts" / "case_intake_extraction_v2.md"
+_DOCUMENT_SCREENING_PROMPTS = {
+    "prioritization_prompt_path":
+        _SOURCE_DIRECTORY / "document_screening" / "prompts" / "prioritize_documents_v1.md",
+    "prompt_path":
+        _SOURCE_DIRECTORY / "document_screening" / "prompts" / "screen_documents_v2.md",
+    "consolidation_prompt_path":
+        _SOURCE_DIRECTORY / "document_screening" / "prompts" / "consolidate_findings_v1.md",
+}
 
 
 def _save_run(run: dict, s3_client: Any, bucket: str, prefix: str) -> bool:
@@ -59,14 +70,17 @@ def run_s3_consultation(
     *,
     email_file_path: Union[str, Path],
     consultation_id: str,
-    intake_prompt_path: Union[str, Path],
+    intake_prompt_path: Optional[Union[str, Path]] = None,
     model_config_path: Optional[Union[str, Path]] = None,
     bucket: str,
     prefix: str,
     implementation_config_path: Optional[Union[str, Path]] = None,
     s3_client: Optional[Any] = None,
 ) -> dict:
-    """Run intake, document screening, spatial screening, and decision, storing each stage under S3."""
+    """Run intake, document screening, spatial screening, and decision, storing each stage under S3.
+
+    The route's own intake prompt is used unless ``intake_prompt_path`` is given.
+    """
     if not isinstance(bucket, str) or not bucket.strip():
         raise ValueError("bucket must be a non-empty string.")
     if not isinstance(prefix, str) or not prefix.strip().strip("/"):
@@ -109,7 +123,7 @@ def run_s3_consultation(
             folder_prefix=f"{prefix}/case_intake",
             consultation_id=consultation_id,
             model_config_path=model_configs.get("case_intake", model_config_path),
-            prompt_path=intake_prompt_path,
+            prompt_path=intake_prompt_path or _INTAKE_PROMPT,
         )
         case_intake = intake_result["email_extraction"]
         check_required_fields(case_intake, ())
@@ -133,6 +147,7 @@ def run_s3_consultation(
             "bucket": bucket,
             "prefix": f"{prefix}/document_screening",
             "s3_client": s3_client,
+            **_DOCUMENT_SCREENING_PROMPTS,
         }
         if consultation_date is not None: 
             document_screening_arguments["ignore_after"] = consultation_date

@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from backend.src.spatial_screening.implementations import irz_code_agent
-from backend.src.spatial_screening.implementations.s3_spatial_agent import (
+from backend.src.spatial_screening.implementations.s3_spatial_screening_v2 import (
 	run_s3_spatial_screening,
 )
-from backend.src.spatial_screening.implementations.s3_spatial_agent_cp import (
-	run_s3_spatial_screening as run_s3_spatial_screening_cp,
+from backend.src.spatial_screening.implementations.s3_spatial_screening_v3 import (
+	run_s3_spatial_screening as run_s3_spatial_screening_v3,
 )
 from backend.src.spatial_screening.tools.utilities import (
 	map_internal_irz_codes,
@@ -36,9 +36,9 @@ CONFIG = (
 	"  human_review_confidence_threshold: High\n"
 	"  urban_built_up_coverage_threshold_percent: 50\n"
 )
-S3_MODULE = "backend.src.spatial_screening.implementations.s3_spatial_agent"
+S3_MODULE = "backend.src.spatial_screening.implementations.s3_spatial_screening_v2"
 IRZ_MODULE = "backend.src.spatial_screening.implementations.irz_code_agent"
-S3_CP_MODULE = "backend.src.spatial_screening.implementations.s3_spatial_agent_cp"
+S3_V3_MODULE = "backend.src.spatial_screening.implementations.s3_spatial_screening_v3"
 
 
 def model_response(categories):
@@ -245,7 +245,7 @@ class S3SpatialAgentTests(unittest.TestCase):
 		self.assertEqual(kwargs["Body"], json.dumps(invalid_response).encode("utf-8"))
 
 	def test_module_does_not_import_irz_code_agent(self):
-		source_path = Path(irz_code_agent.__file__).with_name("s3_spatial_agent.py")
+		source_path = Path(irz_code_agent.__file__).with_name("s3_spatial_screening_v2.py")
 		tree = ast.parse(source_path.read_text(encoding="utf-8"))
 		imported_modules = [
 			node.module or ""
@@ -256,8 +256,8 @@ class S3SpatialAgentTests(unittest.TestCase):
 		self.assertFalse(any("irz_code_agent" in module for module in imported_modules))
 
 
-class S3SpatialAgentCPTests(unittest.TestCase):
-	"""Strategic-solution behaviour of the _cp agent; the shared pipeline is covered above."""
+class S3SpatialScreeningV3Tests(unittest.TestCase):
+	"""Strategic-solution behaviour of v3; the shared pipeline is covered above."""
 
 	_patch_pipeline = S3SpatialAgentTests._patch_pipeline
 
@@ -279,10 +279,10 @@ class S3SpatialAgentCPTests(unittest.TestCase):
 			"implementation_config_path": self.config_path,
 		}
 		arguments.update(overrides)
-		return run_s3_spatial_screening_cp(POLYGON, self.context, "model.yaml", **arguments)
+		return run_s3_spatial_screening_v3(POLYGON, self.context, "model.yaml", **arguments)
 
 	def test_strategic_solutions_are_sent_judged_and_stored(self):
-		llm, _intersect, _irz = self._patch_pipeline(S3_CP_MODULE)
+		llm, _intersect, _irz = self._patch_pipeline(S3_V3_MODULE)
 
 		result = self._run()
 
@@ -298,7 +298,7 @@ class S3SpatialAgentCPTests(unittest.TestCase):
 		self.assertTrue(result["human_review_required"])
 
 	def test_missing_strategic_solution_answer_is_rejected(self):
-		llm, _intersect, _irz = self._patch_pipeline(S3_CP_MODULE)
+		llm, _intersect, _irz = self._patch_pipeline(S3_V3_MODULE)
 		response = json.loads(self.response)
 		response["strategic_solutions"] = []
 		llm.generate.return_value = json.dumps(response)

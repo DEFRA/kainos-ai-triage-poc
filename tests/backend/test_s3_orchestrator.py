@@ -1,13 +1,13 @@
+import importlib
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from backend.orchestrator.implementations import s3_orchestrator_cp
-from backend.orchestrator.implementations.s3_orchestrator import run_s3_consultation
+from backend.orchestrator.implementations.s3_orchestrator_v2 import run_s3_consultation
 
 
-ORCHESTRATOR_MODULE = "backend.orchestrator.implementations.s3_orchestrator"
+ORCHESTRATOR_MODULE = "backend.orchestrator.implementations.s3_orchestrator_v2"
 CONFIG = (
     "required_fields:\n"
     "  case_intake: []\n"
@@ -210,42 +210,87 @@ class S3OrchestratorTests(unittest.TestCase):
             self.run_consultation(bucket=" ")
 
 
-class S3OrchestratorCPTests(unittest.TestCase):
-    def test_cp_stages_are_used_and_strategic_answers_reach_the_decision(self):
-        self.assertEqual(
-            s3_orchestrator_cp.run_s3_spatial_screening.__module__,
-            "backend.src.spatial_screening.implementations.s3_spatial_agent_cp",
-        )
-        self.assertEqual(
-            s3_orchestrator_cp.run_s3_decision.__module__,
-            "backend.src.decision.implementations.s3_decision_agent_cp",
-        )
+class S3OrchestratorRouteTests(unittest.TestCase):
+    """Each S3 orchestrator version wires its own stage implementations and prompt versions."""
+
+    ROUTES = {
+        "v1": ("s3_spatial_screening_v1", "s3_decision_v1",
+               "case_intake_extraction_v1.md", "screen_documents_v1.md"),
+        "v2": ("s3_spatial_screening_v2", "s3_decision_v2",
+               "case_intake_extraction_v2.md", "screen_documents_v2.md"),
+        "v3": ("s3_spatial_screening_v3", "s3_decision_v3",
+               "case_intake_extraction_v2.md", "screen_documents_v2.md"),
+    }
+
+    def _run_route(self, version, spatial_output, **arguments):
+        module_name = f"backend.orchestrator.implementations.s3_orchestrator_{version}"
+        module = importlib.import_module(module_name)
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         config_path = Path(directory.name) / "orchestrator.yaml"
         config_path.write_text(CONFIG, encoding="utf-8")
-        module = "backend.orchestrator.implementations.s3_orchestrator_cp"
-        strategic_answers = [{"gis_ref": "21401", "applies": True}]
-        self.enterContext(patch(f"{module}.execute_case_intake_stage",
-                                return_value={"email_extraction": case_intake()}))
-        self.enterContext(patch(f"{module}.run_s3_document_screening",
-                                return_value=document_result()))
-        self.enterContext(patch(f"{module}.run_s3_spatial_screening", return_value={
-            **spatial_result(), "strategic_solution_answers": strategic_answers,
-        }))
-        decision = self.enterContext(patch(f"{module}.run_s3_decision",
-                                           return_value={"outcome": "no_objection"}))
-        self.enterContext(patch(f"{module}.upload_json_to_s3", return_value={"key": "unused"}))
-
-        run = s3_orchestrator_cp.run_s3_consultation(
-            email_file_path="email.eml", consultation_id="C-1",
-            intake_prompt_path="intake.md", model_config_path="model.yaml",
+        mocks = {
+            "intake": patch(f"{module_name}.execute_case_intake_stage",
+                            return_value={"email_extraction": case_intake()}),
+            "document": patch(f"{module_name}.run_s3_document_screening",
+                              return_value=document_result()),
+            "spatial": patch(f"{module_name}.run_s3_spatial_screening",
+                             return_value=spatial_output),
+            "decision": patch(f"{module_name}.run_s3_decision",
+                              return_value={"outcome": "no_objection"}),
+            "save": patch(f"{module_name}.upload_json_to_s3", return_value={"key": "unused"}),
+        }
+        mocks = {name: self.enterContext(item) for name, item in mocks.items()}
+        run = module.run_s3_consultation(
+            email_file_path="email.eml", consultation_id="C-1", model_config_path="model.yaml",
             bucket="bucket", prefix="run-1", implementation_config_path=config_path,
-            s3_client=Mock(),
+            s3_client=Mock(), **arguments,
+        )
+        self.assertEqual(run["errors"], [])
+        return module, mocks
+
+    def test_each_route_uses_its_implementations_and_prompts(self):
+        for version, (spatial, decision, intake_prompt, screening_prompt) in self.ROUTES.items():
+            with self.subTest(route=version):
+                module = importlib.import_module(
+                    f"backend.orchestrator.implementations.s3_orchestrator_{version}"
+                )
+                self.assertEqual(
+                    [function.__module__.rsplit(".", 1)[-1] for function in (
+                        module.execute_case_intake_stage, module.run_s3_document_screening,
+                        module.run_s3_spatial_screening, module.run_s3_decision,
+                    )],
+                    ["s3_case_intake_v1", "s3_document_screening_v2", spatial, decision],
+                )
+                spatial_output = {**spatial_result(), "strategic_solution_answers": []}
+                _module, mocks = self._run_route(version, spatial_output)
+
+                self.assertEqual(
+                    Path(mocks["intake"].call_args.kwargs["prompt_path"]).name, intake_prompt
+                )
+                document_kwargs = mocks["document"].call_args.kwargs
+                self.assertEqual(Path(document_kwargs["prompt_path"]).name, screening_prompt)
+                self.assertEqual(
+                    Path(document_kwargs["prioritization_prompt_path"]).name,
+                    "prioritize_documents_v1.md",
+                )
+                self.assertEqual(
+                    Path(document_kwargs["consolidation_prompt_path"]).name,
+                    "consolidate_findings_v1.md",
+                )
+
+    def test_intake_prompt_can_be_overridden(self):
+        _module, mocks = self._run_route("v2", spatial_result(), intake_prompt_path="custom.md")
+
+        self.assertEqual(mocks["intake"].call_args.kwargs["prompt_path"], "custom.md")
+
+    def test_v3_passes_strategic_solution_answers_to_the_decision(self):
+        strategic_answers = [{"gis_ref": "21401", "applies": True}]
+        _module, mocks = self._run_route(
+            "v3", {**spatial_result(), "strategic_solution_answers": strategic_answers}
         )
 
-        self.assertEqual(run["errors"], [])
-        decision_input = decision.call_args.args[0]
+        decision_input = mocks["decision"].call_args.args[0]
         self.assertEqual(
             decision_input["spatial_screening"]["strategic_solution_answers"], strategic_answers
         )

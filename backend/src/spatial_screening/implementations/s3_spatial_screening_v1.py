@@ -1,3 +1,5 @@
+"""S3 spatial screening v1 (as at 1d73f70): IRZ codes, local GIS checks and one IRZ answer call with answer_irz_category_v1.md."""
+
 import json
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -28,7 +30,7 @@ from ..tools.utilities import (
 
 
 _ANSWER_IRZ_CATEGORY_PROMPT = (
-	Path(__file__).parent.parent / "prompts" / "answer_irz_category.md"
+	Path(__file__).parent.parent / "prompts" / "answer_irz_category_v1.md"
 )
 _RESULT_NAME = "spatial_screening.json"
 
@@ -117,7 +119,7 @@ def run_s3_spatial_screening(
 		"source_layer": _PROTECTED_LANDSCAPE_LAYER,
 	}
 
-	# Copy the context so the caller's consultation data is not changed by the spatial findings.
+	# Copy the context so the caller's consultation data is not changed by the settlement type.
 	model_context = dict(context)
 	spatial_context = model_context.get("spatial_screening", {})
 	if not isinstance(spatial_context, dict):
@@ -125,10 +127,6 @@ def run_s3_spatial_screening(
 	model_context["spatial_screening"] = {
 		**spatial_context,
 		"settlement_type": urban_rural_check["classification"],
-		"best_and_most_versatile_land": {
-			"intersects": best_and_most_versatile_land_check["intersects"],
-			"overlap_area_hectares": best_and_most_versatile_land_check["overlap_area_hectares"],
-		},
 	}
 
 	print("[spatial screening] Starting internal IRZ link retrieval.")

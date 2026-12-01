@@ -19,7 +19,7 @@ from ..tools.utilities import (
 )
 
 
-_DOCUMENT_PROMPT = Path(__file__).parent.parent / "prompts" / "screen_documents.md"
+_DOCUMENT_PROMPT = Path(__file__).parent.parent / "prompts" / "screen_documents_v2.md"
 
 
 def run_document_screening(

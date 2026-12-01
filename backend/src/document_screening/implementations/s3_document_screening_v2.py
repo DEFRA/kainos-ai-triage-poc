@@ -1,4 +1,4 @@
-"""Prioritize and screen consultation documents, retaining artifacts in S3.
+"""S3 document screening v2: prioritize and screen consultation documents, retaining artifacts in S3.
 
 Screening uses three model calls: prioritization of the document list,
 batched pre-screening of the downloaded documents, and a final screening call
@@ -43,9 +43,9 @@ from ..tools.utilities import (
 _DEFAULT_IMPLEMENTATION_CONFIG = (
     Path(__file__).resolve().parents[4] / "environment" / "configs" / "document_screening.yaml"
 )
-_PRIORITIZATION_PROMPT = Path(__file__).parent.parent / "prompts" / "prioritize_documents.md"
-_SCREENING_PROMPT = Path(__file__).parent.parent / "prompts" / "screen_documents.md"
-_CONSOLIDATION_PROMPT = Path(__file__).parent.parent / "prompts" / "consolidate_findings.md"
+_PRIORITIZATION_PROMPT = Path(__file__).parent.parent / "prompts" / "prioritize_documents_v1.md"
+_SCREENING_PROMPT = Path(__file__).parent.parent / "prompts" / "screen_documents_v2.md"
+_CONSOLIDATION_PROMPT = Path(__file__).parent.parent / "prompts" / "consolidate_findings_v1.md"
 _DOCUMENT_METADATA_FIELDS = ("id", "published", "type", "drawing_number", "description")
 MODEL_CALLS = ("prioritization", "pre_screening", "screening")
 

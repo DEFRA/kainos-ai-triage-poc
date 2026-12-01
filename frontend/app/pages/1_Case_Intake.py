@@ -7,7 +7,7 @@ from pathlib import Path
 project_root = Path(__file__).resolve().parents[3]
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
-from backend.src.case_intake.implementations.case_intake_orchestrator import execute_case_intake_stage
+from backend.src.case_intake.implementations.s3_case_intake_v1 import execute_case_intake_stage
 from backend.src.utilities.document_parser import convert_document_to_pdf_libreoffice
 from components.auth import require_login
 from components.gds_service_toolkit_ui import apply_gds_styles, render_phase_banner, render_caption

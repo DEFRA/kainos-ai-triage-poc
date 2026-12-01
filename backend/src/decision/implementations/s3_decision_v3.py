@@ -1,7 +1,9 @@
+"""S3 decision v3: v2 with strategic solutions that apply counted under IRZ item 1k."""
+
 from typing import Any, Optional
 
 from backend.src.utilities.s3_utils import create_s3_client, upload_json_to_s3
-from ..tools.decision import run_decision
+from ..tools.strategic_solution_decision import run_decision_with_strategic_solutions
 
 
 _RESULT_NAME = "decision.json"
@@ -14,7 +16,7 @@ def run_s3_decision(
     prefix: str,
     s3_client: Optional[Any] = None,
 ) -> dict:
-    """Make the consultation decision and store the complete result under an S3 run prefix."""
+    """Make the decision with 1c-1e as flags and strategic solutions in 1k, and store it under an S3 run prefix."""
     if not isinstance(bucket, str) or not bucket.strip():
         raise ValueError("bucket must be a non-empty string.")
     if not isinstance(prefix, str) or not prefix.strip().strip("/"):
@@ -25,7 +27,7 @@ def run_s3_decision(
     if s3_client is None:
         s3_client = create_s3_client()
 
-    result = run_decision(stage_outputs)
+    result = run_decision_with_strategic_solutions(stage_outputs)
 
     # The stored file is the result without its storage location, which is added after upload.
     try:

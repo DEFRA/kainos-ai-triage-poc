@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from docx import Document
 from openpyxl import Workbook
 
-from backend.src.document_screening.implementations.s3_document_agent import (
+from backend.src.document_screening.implementations.s3_document_screening_v2 import (
     run_s3_document_screening,
 )
 from backend.src.utilities.document_parser import ParsedPage
@@ -18,7 +18,7 @@ from backend.src.utilities.llm_client import _usage_collector, collect_llm_usage
 from document_screening_fixtures import valid_document_findings
 
 
-MODULE = "backend.src.document_screening.implementations.s3_document_agent"
+MODULE = "backend.src.document_screening.implementations.s3_document_screening_v2"
 
 
 class S3DocumentAgentTests(unittest.TestCase):
@@ -701,7 +701,7 @@ class S3DocumentAgentTests(unittest.TestCase):
         self.lpa.search.assert_not_called()
 
     def test_no_import_of_prioritized_implementation(self):
-        path = Path(__file__).resolve().parents[2] / "backend/src/document_screening/implementations/s3_document_agent.py"
+        path = Path(__file__).resolve().parents[2] / "backend/src/document_screening/implementations/s3_document_screening_v2.py"
         imports = [node for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
                    if isinstance(node, (ast.Import, ast.ImportFrom))]
         self.assertFalse(any("prioritized_document_agent" in ast.unparse(node) for node in imports))

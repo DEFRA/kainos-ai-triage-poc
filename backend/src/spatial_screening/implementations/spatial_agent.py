@@ -9,7 +9,7 @@ from ..tools.utilities import check_strategic, get_consultation_questions
 
 
 _ANSWER_IRZ_QUESTION_PROMPT = (
-	Path(__file__).parent.parent / "prompts" / "answer_irz_question.md"
+	Path(__file__).parent.parent / "prompts" / "answer_irz_question_v1.md"
 )
 
 

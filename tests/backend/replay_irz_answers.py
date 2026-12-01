@@ -6,10 +6,11 @@ document screening output and geospatial checks are taken from each stored
 answers are scored with the flagged decision. Run from the project root:
 
     uv run python tests/backend/replay_irz_answers.py <runs dir> <output dir> \\
-        [--model-config environment/model_configs/bedrock-aws-gpt-oss-120b.yaml] [--cp]
+        [--model-config environment/model_configs/bedrock-aws-gpt-oss-120b.yaml] [--route s3_v3]
 
-With ``--cp`` the _cp prompt also judges each strategic solution, and the answers
-are scored with the _cp decision (strategic solutions counted under 1k).
+``--route s3_v2`` (default) uses answer_irz_category_v2.md and the s3_decision_v2 rules.
+``--route s3_v3`` uses answer_irz_category_v3.md, which also judges each strategic
+solution, and the s3_decision_v3 rules (strategic solutions counted under 1k).
 
 Each run's prompt is rebuilt the same way as the spatial agents build it. Raw
 responses and new answers are written to the output directory.
@@ -31,8 +32,10 @@ if str(project_root) not in sys.path:
 
 from backend.orchestrator.tools.utilities import build_decision_input
 from backend.src.decision.tools.flagged_decision import run_decision_with_flags
-from backend.src.decision.tools.flagged_decision_cp import run_decision_with_flags_cp
-from backend.src.spatial_screening.tools.strategic_solutions_cp import (
+from backend.src.decision.tools.strategic_solution_decision import (
+    run_decision_with_strategic_solutions,
+)
+from backend.src.spatial_screening.tools.strategic_solution_answers import (
     parse_irz_answers_with_strategic_solutions,
 )
 from backend.src.spatial_screening.tools.utilities import parse_irz_category_answers
@@ -77,16 +80,17 @@ def build_user_prompt(run: dict, include_strategic_solutions: bool) -> str:
 
 
 def replay(
-    case: dict, model_config: Path, system_prompt: str, output_directory: Path, cp: bool,
+    case: dict, model_config: Path, system_prompt: str, output_directory: Path,
+    judge_strategic_solutions: bool,
 ) -> dict:
     spatial = case["run"]["stage_outputs"]["spatial_screening"]
     with LLMClient(model_config) as client:
         response = client.generate(
-            build_user_prompt(case["run"], include_strategic_solutions=cp),
+            build_user_prompt(case["run"], include_strategic_solutions=judge_strategic_solutions),
             system_prompt=system_prompt,
         )
     (output_directory / f"{case['name']}-response.txt").write_text(response, encoding="utf-8")
-    if cp:
+    if judge_strategic_solutions:
         answers, strategic_solution_answers = parse_irz_answers_with_strategic_solutions(
             response, spatial["categories"], spatial["strategic_solutions"]
         )
@@ -96,7 +100,7 @@ def replay(
     (output_directory / f"{case['name']}-answers.json").write_text(
         json.dumps(
             {"answers": answers, "strategic_solution_answers": strategic_solution_answers}
-            if cp else answers,
+            if judge_strategic_solutions else answers,
             ensure_ascii=False, indent=2,
         ),
         encoding="utf-8",
@@ -111,14 +115,15 @@ def main() -> None:
     parser.add_argument("--model-config", type=Path, default=_DEFAULT_MODEL_CONFIG)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument(
-        "--cp", action="store_true",
-        help="Use the _cp prompt and decision (strategic solutions counted under 1k).",
+        "--route", choices=("s3_v2", "s3_v3"), default="s3_v2",
+        help="Route whose IRZ prompt and decision rules are replayed.",
     )
     arguments = parser.parse_args()
     runs_directory = arguments.runs_directory.resolve()
     output_directory = arguments.output_directory.resolve()
     output_directory.mkdir(parents=True, exist_ok=True)
-    prompt_name = "answer_irz_category_cp.md" if arguments.cp else "answer_irz_category.md"
+    judge_strategic_solutions = arguments.route == "s3_v3"
+    prompt_name = "answer_irz_category_v3.md" if judge_strategic_solutions else "answer_irz_category_v2.md"
     system_prompt = (_PROMPTS_DIRECTORY / prompt_name).read_text(encoding="utf-8")
 
     cases = []
@@ -141,7 +146,7 @@ def main() -> None:
         futures = [
             executor.submit(
                 replay, case, arguments.model_config, system_prompt, output_directory,
-                arguments.cp,
+                judge_strategic_solutions,
             )
             for case in cases
         ]
@@ -161,11 +166,11 @@ def main() -> None:
             stage_outputs["document_screening"]["final_output"],
             spatial,
         )
-        if arguments.cp:
+        if judge_strategic_solutions:
             decision_input["spatial_screening"]["strategic_solution_answers"] = (
                 result["strategic_solution_answers"]
             )
-            decision = run_decision_with_flags_cp(decision_input)
+            decision = run_decision_with_strategic_solutions(decision_input)
         else:
             decision = run_decision_with_flags(decision_input)
         predicted = decision["classification"]
@@ -191,7 +196,7 @@ def main() -> None:
         print(
             f"  {marker} {result['name']} truth={result['ground_truth']} predicted={predicted} "
             f"selected={selected} changed={changes}"
-            + (f" strategic={strategic}" if arguments.cp else "")
+            + (f" strategic={strategic}" if judge_strategic_solutions else "")
         )
 
     scored = sum(matrix.values())

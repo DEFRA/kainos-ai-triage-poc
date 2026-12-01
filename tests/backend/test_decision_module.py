@@ -3,7 +3,9 @@ import unittest
 
 from backend.src.decision.implementations.decision_module import run_decision
 from backend.src.decision.tools.flagged_decision import run_decision_with_flags
-from backend.src.decision.tools.flagged_decision_cp import run_decision_with_flags_cp
+from backend.src.decision.tools.strategic_solution_decision import (
+    run_decision_with_strategic_solutions,
+)
 
 
 class DecisionModuleTests(unittest.TestCase):
@@ -320,7 +322,7 @@ class StrategicSolutionDecisionTests(unittest.TestCase):
             self._strategic_solution(True, "Medium"),
         ]
 
-        result = run_decision_with_flags_cp(self.inputs)
+        result = run_decision_with_strategic_solutions(self.inputs)
 
         irz_item = result["checklist"][-1]
         self.assertEqual(irz_item["guidance_id"], "1k")
@@ -337,7 +339,7 @@ class StrategicSolutionDecisionTests(unittest.TestCase):
             self._strategic_solution(False, "Low"),
         ]
 
-        result = run_decision_with_flags_cp(self.inputs)
+        result = run_decision_with_strategic_solutions(self.inputs)
 
         self.assertEqual(result["classification"], "unnecessary")
         self.assertFalse(result["checklist"][-1]["answer"])
@@ -347,12 +349,12 @@ class StrategicSolutionDecisionTests(unittest.TestCase):
         self.inputs["spatial_screening"]["strategic_solution_answers"] = []
 
         self.assertEqual(
-            run_decision_with_flags_cp(self.inputs), run_decision_with_flags(self.inputs)
+            run_decision_with_strategic_solutions(self.inputs), run_decision_with_flags(self.inputs)
         )
 
     def test_missing_strategic_solution_answers_is_an_error(self):
         with self.assertRaisesRegex(ValueError, "strategic_solution_answers"):
-            run_decision_with_flags_cp(self.inputs)
+            run_decision_with_strategic_solutions(self.inputs)
 
 
 if __name__ == "__main__":

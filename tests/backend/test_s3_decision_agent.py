@@ -1,10 +1,10 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from backend.src.decision.implementations.s3_decision_agent import run_s3_decision
+from backend.src.decision.implementations.s3_decision_v2 import run_s3_decision
 
 
-DECISION_MODULE = "backend.src.decision.implementations.s3_decision_agent"
+DECISION_MODULE = "backend.src.decision.implementations.s3_decision_v2"
 RESULT = {"outcome": "no_objection", "confidence": "High"}
 
 

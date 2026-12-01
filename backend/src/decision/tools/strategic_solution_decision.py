@@ -32,7 +32,7 @@ def _strategic_solution_findings(answers: object) -> list[tuple[str, dict, bool]
     return findings
 
 
-def run_decision_with_flags_cp(stage_outputs: dict) -> dict:
+def run_decision_with_strategic_solutions(stage_outputs: dict) -> dict:
     """Evaluate the flagged checklist and add strategic-solution answers to 1k.
 
     ``stage_outputs["spatial_screening"]["strategic_solution_answers"]`` is required;

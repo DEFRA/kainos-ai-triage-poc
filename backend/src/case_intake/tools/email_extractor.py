@@ -95,7 +95,7 @@ def extract_from_consultation(
     consultation_id: str,
     model_config_path: str | Path,
     prompt_path: str | Path = (
-        Path(__file__).resolve().parent.parent / "prompts" / "case_intake_extraction.md"
+        Path(__file__).resolve().parent.parent / "prompts" / "case_intake_extraction_v2.md"
     ),
     dpi: int = 150, # Increase to 200-300 for small text or tables at the cost of memory and processing time
     overwrite: bool = False,

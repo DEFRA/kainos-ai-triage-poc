@@ -23,7 +23,7 @@ from ..tools.utilities import (
 
 
 _ANSWER_IRZ_CATEGORY_PROMPT = (
-	Path(__file__).parent.parent / "prompts" / "answer_irz_category.md"
+	Path(__file__).parent.parent / "prompts" / "answer_irz_category_v2.md"
 )
 
 

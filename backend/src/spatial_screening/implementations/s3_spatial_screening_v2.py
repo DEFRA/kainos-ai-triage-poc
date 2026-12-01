@@ -1,3 +1,5 @@
+"""S3 spatial screening v2: v1 with answer_irz_category_v2.md and best and most versatile land overlap in the model context."""
+
 import json
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -23,12 +25,12 @@ from ..tools.utilities import (
 	load_spatial_screening_settings,
 	map_internal_irz_codes,
 	parse_internal_irz_codes,
+	parse_irz_category_answers,
 )
-from ..tools.strategic_solutions_cp import parse_irz_answers_with_strategic_solutions
 
 
 _ANSWER_IRZ_CATEGORY_PROMPT = (
-	Path(__file__).parent.parent / "prompts" / "answer_irz_category_cp.md"
+	Path(__file__).parent.parent / "prompts" / "answer_irz_category_v2.md"
 )
 _RESULT_NAME = "spatial_screening.json"
 
@@ -43,7 +45,7 @@ def run_s3_spatial_screening(
 	s3_client: Optional[Any] = None,
 	implementation_config_path: Optional[Union[str, Path]] = None,
 ) -> dict:
-	"""Screen a BNG polygon, judge its strategic solutions and store the result under an S3 run prefix."""
+	"""Screen a BNG polygon and store the complete result under an S3 run prefix."""
 	if not isinstance(bucket, str) or not bucket.strip():
 		raise ValueError("bucket must be a non-empty string.")
 	if not isinstance(prefix, str) or not prefix.strip().strip("/"):
@@ -148,11 +150,6 @@ def run_s3_spatial_screening(
 	user_prompt = (
 		"IRZ development categories and available options:\n"
 		+ json.dumps(categories, ensure_ascii=False, indent=2)
-		+ "\n\nStrategic solutions:\n"
-		+ json.dumps([
-			{"gis_ref": str(solution["gis_ref"]), "guidance": solution["guidance"]}
-			for solution in strategic_solutions
-		], ensure_ascii=False, indent=2)
 		+ "\n\nConsultation context:\n"
 		+ json.dumps(model_context, ensure_ascii=False, indent=2)
 	)
@@ -166,9 +163,7 @@ def run_s3_spatial_screening(
 
 	print("[spatial screening] Starting IRZ answer validation.")
 	try:
-		answers, strategic_solution_answers = parse_irz_answers_with_strategic_solutions(
-			response, categories, strategic_solutions
-		)
+		answers = parse_irz_category_answers(response, categories)
 	except ValueError as error:
 		response_name = "spatial-screening-response.txt"
 		response_key = f"{prefix}/{response_name}"
@@ -186,9 +181,6 @@ def run_s3_spatial_screening(
 			f"Raw response artifact: s3://{bucket}/{response_key}."
 		) from error
 	human_review_required = apply_human_review_flags(answers, human_review_threshold)
-	human_review_required = apply_human_review_flags(
-		strategic_solution_answers, human_review_threshold
-	) or human_review_required
 	document_screening = context.get("document_screening")
 	if isinstance(document_screening, dict):
 		completeness = document_screening.get("screening_completeness")
@@ -197,7 +189,6 @@ def run_s3_spatial_screening(
 	print(
 		f"[spatial screening] Completed IRZ answer validation: "
 		f"{len(answers)} answers, "
-		f"{len(strategic_solution_answers)} strategic solution answers, "
 		f"human review required={human_review_required}."
 	)
 
@@ -214,7 +205,6 @@ def run_s3_spatial_screening(
 			"protected_landscape_impact_risk_zones": protected_landscape_check,
 		},
 		"answers": answers,
-		"strategic_solution_answers": strategic_solution_answers,
 		"human_review_confidence_threshold": human_review_threshold,
 		"human_review_required": human_review_required,
 		"provider": provider,

@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from backend.src.case_intake.implementations.case_intake_orchestrator import execute_case_intake_stage
+from backend.src.case_intake.implementations.s3_case_intake_v1 import execute_case_intake_stage
 
 
 class CaseIntakeTests(unittest.TestCase):
@@ -14,9 +14,9 @@ class CaseIntakeTests(unittest.TestCase):
             "prompt_path": "prompt.md",
         }
 
-    @patch("backend.src.case_intake.implementations.case_intake_orchestrator.extract_from_consultation")
-    @patch("backend.src.case_intake.implementations.case_intake_orchestrator.parse_email")
-    @patch("backend.src.case_intake.implementations.case_intake_orchestrator.create_s3_client")
+    @patch("backend.src.case_intake.implementations.s3_case_intake_v1.extract_from_consultation")
+    @patch("backend.src.case_intake.implementations.s3_case_intake_v1.parse_email")
+    @patch("backend.src.case_intake.implementations.s3_case_intake_v1.create_s3_client")
     def test_extracts_case_intake_from_parsed_email(self, create_client, parse_email, extract):
         parse_email.return_value = {
             "status": "completed",
@@ -42,9 +42,9 @@ class CaseIntakeTests(unittest.TestCase):
         self.assertEqual(extract.call_args.kwargs["folder_prefix"], "emails")
         self.assertEqual(extract.call_args.kwargs["consultation_id"], "123")
 
-    @patch("backend.src.case_intake.implementations.case_intake_orchestrator.extract_from_consultation")
-    @patch("backend.src.case_intake.implementations.case_intake_orchestrator.parse_email")
-    @patch("backend.src.case_intake.implementations.case_intake_orchestrator.create_s3_client")
+    @patch("backend.src.case_intake.implementations.s3_case_intake_v1.extract_from_consultation")
+    @patch("backend.src.case_intake.implementations.s3_case_intake_v1.parse_email")
+    @patch("backend.src.case_intake.implementations.s3_case_intake_v1.create_s3_client")
     def test_skipped_email_does_not_run_extraction(self, create_client, parse_email, extract):
         parse_email.return_value = {"status": "skipped", "warnings": ["Email already exists"]}
 

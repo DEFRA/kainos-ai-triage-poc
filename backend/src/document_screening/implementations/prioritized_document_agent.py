@@ -28,8 +28,8 @@ from ..tools.utilities import (
 _DEFAULT_IMPLEMENTATION_CONFIG = (
     Path(__file__).resolve().parents[4] / "environment" / "configs" / "document_screening.yaml"
 )
-_PRIORITIZATION_PROMPT = Path(__file__).parent.parent / "prompts" / "prioritize_documents.md"
-_SCREENING_PROMPT = Path(__file__).parent.parent / "prompts" / "screen_documents.md"
+_PRIORITIZATION_PROMPT = Path(__file__).parent.parent / "prompts" / "prioritize_documents_v1.md"
+_SCREENING_PROMPT = Path(__file__).parent.parent / "prompts" / "screen_documents_v2.md"
 _DOCUMENT_METADATA_FIELDS = ("id", "published", "type", "drawing_number", "description")
 _PRIORITIES = {"must", "maybe", "skip"}
 
