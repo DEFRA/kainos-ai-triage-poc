@@ -68,3 +68,49 @@ resource "aws_iam_role_policy" "ui_execution_db_secret" {
   role   = aws_iam_role.ui_execution.id
   policy = data.aws_iam_policy_document.ui_execution_db_secret[0].json
 }
+
+# Lets developers read the RDS connection secret for local work over the Defra VPN.
+data "aws_iam_policy_document" "rds_developer" {
+  count = var.enable_frontend_rds ? 1 : 0
+
+  statement {
+    effect    = "Allow"
+    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+    resources = [aws_db_instance.frontend[0].master_user_secret[0].secret_arn]
+  }
+
+  statement {
+    effect    = "Allow"
+    actions   = ["rds:DescribeDBInstances"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_policy" "rds_developer" {
+  count = var.enable_frontend_rds ? 1 : 0
+
+  name        = "ne-triage-poc-rds-developer"
+  description = "Read the frontend RDS connection secret and describe DB instances."
+  policy      = data.aws_iam_policy_document.rds_developer[0].json
+}
+
+resource "aws_iam_group" "db_developers" {
+  count = var.enable_frontend_rds ? 1 : 0
+
+  name = "ne-triage-poc-db-developers"
+}
+
+resource "aws_iam_group_policy_attachment" "db_developers_rds" {
+  count = var.enable_frontend_rds ? 1 : 0
+
+  group      = aws_iam_group.db_developers[0].name
+  policy_arn = aws_iam_policy.rds_developer[0].arn
+}
+
+resource "aws_iam_group_membership" "db_developers" {
+  count = var.enable_frontend_rds ? 1 : 0
+
+  name  = "ne-triage-poc-db-developers"
+  group = aws_iam_group.db_developers[0].name
+  users = ["josh-iam-dev", "yazan-iam-dev"]
+}
