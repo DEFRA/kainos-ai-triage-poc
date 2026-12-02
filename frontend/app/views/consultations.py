@@ -4,10 +4,13 @@ from html import escape
 import psycopg
 import streamlit as st
 
+from components.auth import USERNAME_KEY, is_admin
 from utilities.consultation_queries import (
     CONSULTATION_TABLE_COLUMNS,
+    NUMBER_OF_REVIEWS_COLUMN,
+    REVIEW_STATUS_COLUMN,
     SELECTED_CONSULTATION_KEY,
-    count_consultations,
+    get_consultation_ids,
     get_consultations_table,
 )
 
@@ -17,6 +20,7 @@ PAGE_SIZE = 6
 PAGE_NUMBER_KEY = "consultations_page_number"
 # Relative widths for the six data columns plus the Action column
 COLUMN_WIDTHS = [1.3, 2.4, 1.6, 1, 2, 1.3, 0.8]
+ALL_CONSULTATIONS = "All consultations"
 
 
 # Button callback: runs before the rerun, so the new page renders straight away
@@ -26,38 +30,53 @@ def _go_to_page(page_number: int) -> None:
 
 st.html(
     '<h1 class="govuk-heading-xl">Consultations for review</h1>'
-    "<p class=\"govuk-body-lead\">Select a consultation to review the system's recommendation "
+    "<p class=\"govuk-body-lead\">Select a consultation to review the AI Assistant's recommendation "
     "and how it arrived there.</p>"
 )
 
 try:
-    total = count_consultations()
+    consultation_ids = get_consultation_ids()
 except psycopg.Error:
     st.error("Consultations could not be loaded. Try again, or contact an administrator if it keeps happening.")
     st.stop()
 # Empty state when nothing has been imported from S3 yet
-if total == 0:
+if not consultation_ids:
     st.html('<p class="govuk-body">There are no consultations to review yet.</p>')
     st.stop()
 
+# Typing in the dropdown searches the consultation IDs
+with st.container(key="consultation_filter"):
+    selected = st.selectbox("Filter by consultation ID", [ALL_CONSULTATIONS, *consultation_ids], width=300)
+filtered = selected != ALL_CONSULTATIONS
+
+total = 1 if filtered else len(consultation_ids)
 page_count = math.ceil(total / PAGE_SIZE)
-# Clamp the stored page in case consultations were removed since it was saved
-page_number = min(max(st.session_state.get(PAGE_NUMBER_KEY, 1), 1), page_count)
-st.session_state[PAGE_NUMBER_KEY] = page_number
+if filtered:
+    # The stored page is left alone, so clearing the filter returns to it
+    page_number = 1
+else:
+    # Clamp the stored page in case consultations were removed since it was saved
+    page_number = min(max(st.session_state.get(PAGE_NUMBER_KEY, 1), 1), page_count)
+    st.session_state[PAGE_NUMBER_KEY] = page_number
 try:
-    table = get_consultations_table(page_number, PAGE_SIZE)
+    table = get_consultations_table(
+        page_number, PAGE_SIZE, st.session_state[USERNAME_KEY], selected if filtered else None
+    )
 except psycopg.Error:
     st.error("Consultations could not be loaded. Try again, or contact an administrator if it keeps happening.")
     st.stop()
 
+# Admins see every reviewer's count; other users see whether they have reviewed each consultation
+table_columns = [*CONSULTATION_TABLE_COLUMNS, NUMBER_OF_REVIEWS_COLUMN if is_admin() else REVIEW_STATUS_COLUMN]
+
 # GOV.UK-style table built from rows of columns, so each row can hold a Review button
 with st.container(key="consultations_table"):
     with st.container(key="consultations_table_header"):
-        for column, heading in zip(st.columns(COLUMN_WIDTHS, vertical_alignment="center"), [*CONSULTATION_TABLE_COLUMNS, "Action"]):
+        for column, heading in zip(st.columns(COLUMN_WIDTHS, vertical_alignment="center"), [*table_columns, "Action"]):
             column.html(f'<p class="govuk-table-header">{escape(heading)}</p>')
     for row in table.to_dict("records"):
         columns = st.columns(COLUMN_WIDTHS, vertical_alignment="center")
-        for column, heading in zip(columns, CONSULTATION_TABLE_COLUMNS):
+        for column, heading in zip(columns, table_columns):
             # Values are escaped because they come from model output in run.json
             column.html(f'<p class="govuk-table-cell">{escape(str(row[heading]))}</p>')
         consultation_id = row["Consultation ID"]
@@ -66,11 +85,16 @@ with st.container(key="consultations_table"):
             st.session_state[SELECTED_CONSULTATION_KEY] = consultation_id
             st.switch_page("views/consultation.py", query_params={"consultation_id": consultation_id})
 
-# Reviews of earlier jobs are kept but not counted here, so a re-import resets a consultation's count
-st.html(
-    '<p class="govuk-hint">Review status only counts reviews of each consultation\'s latest job. '
-    "The Dashboard shows all reviews.</p>"
-)
+# Reviews of earlier jobs are kept but not counted here, so a re-import resets a consultation's count and status
+if is_admin():
+    st.html(
+        '<p class="govuk-hint">Number of reviews only counts reviews of each consultation\'s latest job. '
+        "The Dashboard shows all reviews.</p>"
+    )
+else:
+    st.html(
+        '<p class="govuk-hint">Review status shows Complete once you have reviewed each consultation\'s latest job.</p>'
+    )
 
 # "Showing X to Y of N consultations" under the table
 first_shown = (page_number - 1) * PAGE_SIZE + 1

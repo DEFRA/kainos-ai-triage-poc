@@ -25,9 +25,6 @@ SELECT
     c.run_id,
     -- consultations.job_id: the S3 job folder the run was imported from
     c.job_id,
-    -- consultations.historical_judgement: from the S3 label folder the run.json was imported from,
-    -- e.g. unnecessary_clean_v2 -> "unnecessary"
-    c.historical_judgement,
     -- run.json: stage_outputs.case_intake.lpa_reference_id (value, evidence)
     c.run_json #> '{stage_outputs,case_intake,lpa_reference_id}' AS reference,
     -- run.json: stage_outputs.case_intake.lpa_name (value, evidence)
@@ -111,7 +108,7 @@ def _coordinates(field: Any) -> str:
     if not isinstance(field, dict):
         return PLACEHOLDER
     try:
-        return f"Easting {float(field['easting']):.0f}, Northing {float(field['northing']):.0f}"
+        return f"Easting: {float(field['easting']):.0f}, Northing: {float(field['northing']):.0f}"
     except (KeyError, TypeError, ValueError):
         # Some runs only give a grid reference
         return str(field["grid_reference"]) if field.get("grid_reference") else PLACEHOLDER
@@ -130,21 +127,16 @@ def _documents(documents: Any, storage_objects: Any) -> list[dict[str, Any]]:
     objects = storage_objects if isinstance(storage_objects, dict) else {}
     rows = []
     for document in documents if isinstance(documents, list) else []:
-        if not isinstance(document, dict):
+        # Only documents the prioritisation marked "must" are listed
+        if not isinstance(document, dict) or document.get("priority") != "must":
             continue
-        retrieved = document.get("downloaded") is True
         # Only retrieved documents were saved to S3, so only they get a View document link
-        s3_object = objects.get(document.get("saved_as")) if retrieved else None
+        s3_object = objects.get(document.get("saved_as")) if document.get("downloaded") is True else None
         s3_object = s3_object if isinstance(s3_object, dict) else {}
-        priority = document.get("priority")
         rows.append({
             "name": _document_name(document),
             "type": _text(document.get("type")),
             "description": _text(document.get("description")),
-            # "must", "maybe" or "skip"
-            "priority": str(priority).capitalize() if priority else PLACEHOLDER,
-            "priority_reason": _text(document.get("priority_reason")),
-            "status": "Retrieved" if retrieved else "Not retrieved",
             # run.json: stage_outputs.document_screening.storage.objects.{saved_as}.bucket and .key
             "bucket": s3_object.get("bucket"),
             "key": s3_object.get("key"),
@@ -231,7 +223,6 @@ def get_consultation_detail(consultation_id: str) -> Optional[dict[str, Any]]:
         "trigger_detected": bool(irz_types),
         "advice_paragraphs": _advice_paragraphs(row["strategic_solutions"]),
         "irz_link": _safe_url(row["internal_link"]),
-        "historical_judgement": JUDGEMENT_LABELS.get(row["historical_judgement"], PLACEHOLDER),
         "system_recommendation": JUDGEMENT_LABELS.get(row["classification"], PLACEHOLDER),
         "confidence": row["confidence"].capitalize() if row["confidence"] else PLACEHOLDER,
         "reason": _text(row["reason"]),

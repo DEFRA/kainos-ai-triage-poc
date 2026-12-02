@@ -16,8 +16,11 @@ from utilities.rds_utils import connect_to_database, fetch_rows
 PLACEHOLDER = "N/A"
 # Session state key for the consultation chosen on the list page, read by the detail page
 SELECTED_CONSULTATION_KEY = "selected_consultation_id"
-# Consultations for review table headings, in display order
-CONSULTATION_TABLE_COLUMNS = ["Consultation ID", "LPA", "Received", "Processing", "System recommendation", "Review status"]
+# Consultations for review table headings every user sees, in display order
+CONSULTATION_TABLE_COLUMNS = ["Consultation ID", "LPA", "Received", "Processing", "AI Assistant recommendation"]
+# Last column: admins see how many reviews each consultation has, other users whether they have reviewed it
+NUMBER_OF_REVIEWS_COLUMN = "Number of reviews"
+REVIEW_STATUS_COLUMN = "Review status"
 # run.json stage_outputs.decision.classification -> label in the list page table
 RECOMMENDATION_LABELS = {
     "necessary": "May need NE input",
@@ -45,7 +48,12 @@ _CONSULTATION_COLUMNS = """
     (
         SELECT count(*) FROM reviews r
         WHERE r.consultation_id = c.consultation_id AND r.run_id = c.run_id
-    ) AS review_count
+    ) AS review_count,
+    -- reviews: whether the signed-in user (the username parameter) has reviewed this consultation's current run
+    EXISTS (
+        SELECT 1 FROM reviews r
+        WHERE r.consultation_id = c.consultation_id AND r.run_id = c.run_id AND r.username = %s
+    ) AS reviewed_by_user
 """
 
 
@@ -74,28 +82,37 @@ def _to_display(row: dict[str, Any]) -> dict[str, Any]:
         "Received": format_date(row["consultation_date"]),
         # Not implemented yet; placeholder until processing progress is defined
         "Processing": PLACEHOLDER,
-        "System recommendation": RECOMMENDATION_LABELS.get(row["classification"], PLACEHOLDER),
-        "Review status": _format_review_count(row["review_count"]),
+        "AI Assistant recommendation": RECOMMENDATION_LABELS.get(row["classification"], PLACEHOLDER),
+        NUMBER_OF_REVIEWS_COLUMN: _format_review_count(row["review_count"]),
+        REVIEW_STATUS_COLUMN: "Complete" if row["reviewed_by_user"] else "Not reviewed",
     }
 
 
 # Results are cached for 60 seconds; save_review clears get_consultations_table so new reviews show straight away
 @st.cache_data(ttl=60)
-def count_consultations() -> int:
-    """Number of rows in the consultations table."""
+def get_consultation_ids() -> list[str]:
+    """Every consultation ID, newest first, for the consultation ID filter and the table's row count."""
     with connect_to_database() as connection:
-        return fetch_rows(connection, "SELECT count(*) AS total FROM consultations")[0]["total"]
+        # Text ordering works because consultation IDs are numbers of the same length
+        rows = fetch_rows(connection, "SELECT consultation_id FROM consultations ORDER BY consultation_id DESC")
+    return [row["consultation_id"] for row in rows]
 
 
 @st.cache_data(ttl=60)
-def get_consultations_table(page: int, page_size: int) -> pd.DataFrame:
-    """One page of the consultations for review table, newest consultation ID first."""
+def get_consultations_table(
+    page: int, page_size: int, username: str, consultation_id: Optional[str] = None
+) -> pd.DataFrame:
+    """One page of the consultations for review table, newest consultation ID first, or just consultation_id's row."""
     with connect_to_database() as connection:
-        # Text ordering works because consultation IDs are numbers of the same length
         rows = fetch_rows(
             connection,
             f"SELECT {_CONSULTATION_COLUMNS} FROM consultations c "
+            # No consultation_id keeps every consultation
+            "WHERE %s::text IS NULL OR c.consultation_id = %s "
             "ORDER BY c.consultation_id DESC LIMIT %s OFFSET %s",
-            (page_size, (page - 1) * page_size),
+            (username, consultation_id, consultation_id, page_size, (page - 1) * page_size),
         )
-    return pd.DataFrame([_to_display(row) for row in rows], columns=CONSULTATION_TABLE_COLUMNS)
+    return pd.DataFrame(
+        [_to_display(row) for row in rows],
+        columns=[*CONSULTATION_TABLE_COLUMNS, NUMBER_OF_REVIEWS_COLUMN, REVIEW_STATUS_COLUMN],
+    )

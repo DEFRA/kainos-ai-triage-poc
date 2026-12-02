@@ -1,3 +1,4 @@
+import random
 from html import escape
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -7,6 +8,7 @@ import pandas as pd
 import psycopg
 import streamlit as st
 from botocore.exceptions import BotoCoreError, ClientError
+from shapely.geometry import Point, Polygon
 from streamlit_folium import st_folium
 
 from components.auth import USERNAME_KEY
@@ -15,7 +17,7 @@ from utilities.consultation_queries import PLACEHOLDER, SELECTED_CONSULTATION_KE
 from utilities.review_queries import save_review
 from utilities.s3_utils import create_presigned_view_url, create_s3_client
 
-# Answers to "Do you agree with the system's recommendation?" -> reviews.agree_disagree
+# Answers to "Do you agree with the AI Assistant's recommendation?" -> reviews.agree_disagree
 AGREE_OPTIONS = {
     "No - the evidence does not support this recommendation": "disagree",
     "Yes - the evidence supports this recommendation": "agree",
@@ -27,6 +29,14 @@ REVIEW_FORM_VERSION_KEY = "review_form_version"
 # Case details split into the two columns of the design
 CASE_DETAILS_LEFT = ("Reference", "LPA", "Date received", "Response deadline", "Site address")
 CASE_DETAILS_RIGHT = ("Coordinates", "Proposal")
+# GOV.UK red, the same as --gds-error; the map is drawn in an iframe, so the CSS variable can't be used
+MOCK_SITE_COLOUR = "#d4351c"
+SPATIAL_SCREENING_INTRO = (
+    "This stage shows where the site data has been used to screen the site using the IRZ tool. This shows "
+    "whether the site has potential to have an impact on a site of special scientific interest (SSSI). It also "
+    "checks if the site may impact any National Landscape IRZs or could cause the loss of over 20ha of "
+    "agricultural land."
+)
 
 
 def _info(text: str) -> str:
@@ -80,9 +90,6 @@ def _documents_table(documents: list[dict[str, Any]]) -> None:
             "Document": document["name"],
             "Type": document["type"],
             "Description": document["description"],
-            "Priority": document["priority"],
-            "Priority reason": document["priority_reason"],
-            "Status": document["status"],
             # Empty for documents that weren't retrieved, so they have no View document link
             "View": url,
         })
@@ -96,16 +103,47 @@ def _documents_table(documents: list[dict[str, Any]]) -> None:
         st.html('<p class="govuk-hint">Document links are unavailable because the app could not sign them with AWS credentials.</p>')
 
 
+def _mock_historical_sites(polygon: list[list[float]], consultation_id: str) -> list[list[float]]:
+    """Random [latitude, longitude] points near but outside the site, the same for a consultation on every rerun."""
+    site = Polygon(polygon)
+    min_latitude, min_longitude, max_latitude, max_longitude = site.bounds
+    # Points fall within one site-width of the site boundary
+    latitude_margin, longitude_margin = max_latitude - min_latitude, max_longitude - min_longitude
+    generator = random.Random(consultation_id)
+    site_count = generator.randint(3, 6)
+    sites: list[list[float]] = []
+    while len(sites) < site_count:
+        point = [
+            generator.uniform(min_latitude - latitude_margin, max_latitude + latitude_margin),
+            generator.uniform(min_longitude - longitude_margin, max_longitude + longitude_margin),
+        ]
+        if not site.contains(Point(point)):
+            sites.append(point)
+    return sites
+
+
 def _site_map(polygon: list[list[float]], consultation_id: str) -> None:
     site_map = folium.Map(tiles="OpenStreetMap", control_scale=True)
     folium.Polygon(
         polygon, color="#f47738", weight=3, fill=True, fill_color="#ffdd00", fill_opacity=0.5, tooltip="Site boundary"
     ).add_to(site_map)
-    latitudes, longitudes = [point[0] for point in polygon], [point[1] for point in polygon]
+    mock_sites = _mock_historical_sites(polygon, consultation_id)
+    for point in mock_sites:
+        folium.CircleMarker(
+            point, radius=6, color=MOCK_SITE_COLOUR, fill=True, fill_color=MOCK_SITE_COLOUR, fill_opacity=1,
+            tooltip="Mock historical site",
+        ).add_to(site_map)
+    # Fit the site and the mock sites, so every red dot is in view
+    points = [*polygon, *mock_sites]
+    latitudes, longitudes = [point[0] for point in points], [point[1] for point in points]
     site_map.fit_bounds([[min(latitudes), min(longitudes)], [max(latitudes), max(longitudes)]])
     # returned_objects=[] stops map panning and zooming from rerunning the page
     with st.container(key="site_map"):
         st_folium(site_map, height=600, use_container_width=True, returned_objects=[], key=f"site_map_{consultation_id}")
+    st.html(
+        '<p class="govuk-map-key"><span class="govuk-map-key__dot" aria-hidden="true"></span>'
+        "Red dots are mock historical sites, shown for illustration only. They are not real data.</p>"
+    )
 
 
 def _irz_table(rows: list[dict[str, str]]) -> str:
@@ -113,7 +151,7 @@ def _irz_table(rows: list[dict[str, str]]) -> str:
         f'<tr><td><strong>{escape(row["type"])}</strong> {_info("Reason: " + row["reason"])}</td>'
         f'<td>{escape(row["irz_text"])}</td></tr>'
         for row in rows
-    ) or '<tr><td colspan="2">No IRZ consultation types found</td></tr>'
+    )
     return (
         '<table class="govuk-table"><thead><tr><th>IRZ consultation type</th><th>IRZ text</th></tr></thead>'
         f'<tbody>{body}</tbody></table>'
@@ -125,7 +163,7 @@ def _advice_table(rows: list[dict[str, str]]) -> str:
     body = "".join(
         f'<tr><td>{escape(row["guidance"])}</td><td>{escape(row["response"]).replace("\n", "<br>")}</td></tr>'
         for row in rows
-    ) or '<tr><td colspan="2">No advice paragraphs found</td></tr>'
+    ) or '<tr><td colspan="2">No advice paragraph(s) found</td></tr>'
     return (
         '<table class="govuk-table"><thead><tr><th>Guidance</th><th>Response</th></tr></thead>'
         f'<tbody>{body}</tbody></table>'
@@ -167,8 +205,8 @@ if detail is None:
     st.stop()
 
 st.html(
-    f'<h1 class="govuk-heading-xl">{escape(detail["consultation_id"])}</h1>'
-    '<p class="govuk-body">The system has reviewed this consultation and extracted the relevant '
+    f'<h1 class="govuk-heading-xl">Consultation ID: {escape(detail["consultation_id"])}</h1>'
+    '<p class="govuk-body">The AI Assistant has reviewed this consultation and extracted the relevant '
     "information to judge whether Natural England input may be needed.</p>"
 )
 
@@ -179,8 +217,8 @@ left_column, right_column = st.columns(2, gap="large")
 left_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_LEFT]))
 right_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_RIGHT]))
 
-# LPA website document retrieval: one table of every document listed on the LPA website
-st.html('<h2 class="govuk-heading-l">LPA website document retrieval</h2>')
+# Documents retrieved from the LPA's website: the "must" priority documents listed on the LPA website
+st.html('<h2 class="govuk-heading-l">Documents retrieved from the LPA\'s website</h2>')
 if detail["documents"]:
     _documents_table(detail["documents"])
 else:
@@ -188,56 +226,54 @@ else:
 st.html(_source_line(detail["lpa_website"]))
 
 # Spatial screening: site polygon on a map, then the IRZ consultation types that apply to the site
-st.html('<h2 class="govuk-heading-l">Spatial screening</h2><h3 class="govuk-heading-m">Site location</h3>')
+st.html(
+    '<h2 class="govuk-heading-l">Spatial screening</h2>'
+    f'<p class="govuk-body">{SPATIAL_SCREENING_INTRO}</p>'
+    '<h3 class="govuk-heading-m">Site location</h3>'
+)
 if detail["polygon"]:
     _site_map(detail["polygon"], detail["consultation_id"])
 else:
     st.html(f'<p class="govuk-body">Site boundary: {PLACEHOLDER}</p>')
-st.html(_irz_table(detail["irz_consultation_types"]))
-with st.expander("Advice paragraphs"):
-    st.html(_advice_table(detail["advice_paragraphs"]))
-
-# Potential trigger(s): any IRZ consultation type in the table counts as a trigger
+# Each IRZ consultation type in the table is a trigger the site hits
 st.html(
-    '<h2 class="govuk-heading-l">Potential trigger(s)</h2>'
+    '<h3 class="govuk-heading-m">Screening outcome</h3>'
     + (
-        '<div class="govuk-trigger govuk-trigger--detected"><span class="govuk-trigger__icon">!</span>Trigger(s) detected</div>'
+        _irz_table(detail["irz_consultation_types"])
         if detail["trigger_detected"] else
-        '<div class="govuk-trigger govuk-trigger--none"><span class="govuk-trigger__icon">&#10003;</span>No IRZ triggers detected</div>'
+        '<p class="govuk-body">No triggers hit</p>'
     )
-    + _source_line(detail["irz_link"])
 )
+with st.expander("Advice paragraph(s)"):
+    st.html(_advice_table(detail["advice_paragraphs"]))
+st.html(_source_line(detail["irz_link"]))
 
-# Add your judgement: show both judgements, then save the reviewer's answer to the reviews table
+# Add your judgement: show the AI Assistant's recommendation, then save the reviewer's answer to the reviews table
 st.html(
     '<h2 class="govuk-heading-l">Add your judgement</h2>'
-    '<p class="govuk-body">Now you have seen the information, give your judgement on whether the system '
+    '<p class="govuk-body">Now you have seen the information, give your judgement on whether the AI Assistant '
     "recommendation is accurate.</p>"
-    + _judgement_panel("Historical judgement", detail["historical_judgement"])
     + _judgement_panel(
-        "System recommendation",
+        "AI Assistant recommendation",
         detail["system_recommendation"],
         f'<p class="govuk-body"><strong>Confidence:</strong> {escape(detail["confidence"])}</p>'
         f'<p class="govuk-body"><strong>Reason:</strong> {escape(detail["reason"])}</p>',
     )
 )
 
-if st.session_state.pop(REVIEW_SAVED_KEY, None) == detail["consultation_id"]:
-    st.success("Your review has been saved.")
-
 form_version = st.session_state.get(REVIEW_FORM_VERSION_KEY, 0)
 with st.form(f"review_form_{form_version}", border=False):
-    agreement = st.radio("Do you agree with the system's recommendation?", list(AGREE_OPTIONS), index=None)
+    agreement = st.radio("Do you agree with the AI Assistant's recommendation?", list(AGREE_OPTIONS), index=None)
     reason_column, submit_column = st.columns([5, 1], vertical_alignment="bottom")
-    review_text = reason_column.text_area("Why did you choose this option?", placeholder="Add details here", height=80)
+    review_text = reason_column.text_area("Reason: what did you base this on?", placeholder="Add details here", height=80)
     submitted = submit_column.form_submit_button("Submit review", type="primary", width="stretch")
 
 if submitted:
     errors = []
     if agreement is None:
-        errors.append("Select whether you agree with the system's recommendation")
+        errors.append("Select whether you agree with the AI Assistant's recommendation")
     if not (review_text or "").strip():
-        errors.append("Enter why you chose this option")
+        errors.append("Enter what you based your answer on")
     if errors:
         # GOV.UK error summary
         st.html(
@@ -266,3 +302,7 @@ if submitted:
             st.session_state[REVIEW_SAVED_KEY] = detail["consultation_id"]
             st.session_state[REVIEW_FORM_VERSION_KEY] = form_version + 1
             st.rerun()
+
+# Shown once, below the review form, on the rerun after a successful save
+if st.session_state.pop(REVIEW_SAVED_KEY, None) == detail["consultation_id"]:
+    st.success("Your review has been saved.")

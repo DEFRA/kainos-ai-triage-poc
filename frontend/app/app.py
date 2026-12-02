@@ -2,7 +2,7 @@ from html import escape
 
 import streamlit as st
 
-from components.auth import USERNAME_KEY, require_login
+from components.auth import USERNAME_KEY, is_admin, require_login
 from components.gds_service_toolkit_ui import SERVICE_NAME, apply_gds_styles
 
 
@@ -14,8 +14,12 @@ consultations_page = st.Page("views/consultations.py", title="Consultations", ur
 # Hidden from the menu: reached only by choosing a consultation on the list page
 consultation_page = st.Page("views/consultation.py", title="Consultation", url_path="consultation", visibility="hidden")
 dashboard_page = st.Page("views/dashboard.py", title="Dashboard", url_path="dashboard")
+# Only admins get the Dashboard; for anyone else it isn't registered, so its URL can't open it either
+show_dashboard = is_admin()
 # Called before sign-in so a refreshed detail URL keeps its page and consultation_id through sign-in
-current_page = st.navigation([consultations_page, consultation_page, dashboard_page], position="hidden")
+current_page = st.navigation(
+    [consultations_page, consultation_page, *([dashboard_page] if show_dashboard else [])], position="hidden"
+)
 
 # Shows the sign-in page and stops here until the user is authenticated
 require_login()
@@ -26,7 +30,10 @@ tabs_column, account_column = st.columns([3, 1], vertical_alignment="bottom")
 # Container keys become st-key-* CSS classes that gds_streamlit.css styles
 with tabs_column, st.container(key="service_navigation", horizontal=True):
     # The hidden detail page keeps the Consultations tab highlighted
-    for tab, section_pages in ((consultations_page, (consultations_page, consultation_page)), (dashboard_page, (dashboard_page,))):
+    tabs = [(consultations_page, (consultations_page, consultation_page))]
+    if show_dashboard:
+        tabs.append((dashboard_page, (dashboard_page,)))
+    for tab, section_pages in tabs:
         state = "active" if current_page.url_path in {page.url_path for page in section_pages} else "link"
         with st.container(key=f"service_nav_{state}_{tab.url_path}", width="content"):
             st.page_link(tab, label=tab.title)

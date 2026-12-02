@@ -17,7 +17,7 @@ HUMAN_AGREES_STYLES = {
 
 st.html(
     '<h1 class="govuk-heading-xl">Review comparison</h1>'
-    "<p class=\"govuk-body\">This page shows how much the system's recommendation has differed from the "
+    "<p class=\"govuk-body\">This page shows how much the AI Assistant's recommendation has differed from the "
     "human judgement.</p>"
 )
 

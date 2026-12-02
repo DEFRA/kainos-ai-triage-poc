@@ -612,6 +612,23 @@ div[data-testid="stHtml"] {
   box-sizing: border-box;
 }
 
+/* Key below the site map for the red mock historical site dots */
+.govuk-map-key {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.1rem;
+  margin: 0.5rem 0 0;
+}
+
+.govuk-map-key__dot {
+  flex-shrink: 0;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  background: var(--gds-error);
+}
+
 /* GOV.UK table */
 .govuk-table {
   width: 100%;
@@ -635,56 +652,13 @@ div[data-testid="stHtml"] {
   vertical-align: top;
 }
 
-/* Potential trigger(s) result boxes */
-.govuk-trigger {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  max-width: 34rem;
-  margin: 0.5rem 0 0.75rem;
-  padding: 0.75rem 1rem;
-  font-size: 1.25rem;
-  font-weight: 700;
-}
-
-.govuk-trigger--none {
-  background: var(--gds-success-tint);
-  border: 2px solid var(--gds-success);
-  color: var(--gds-success-dark);
-}
-
-.govuk-trigger--detected {
-  background: var(--gds-error-tint);
-  border: 2px solid var(--gds-error);
-  color: var(--gds-error-dark);
-}
-
-.govuk-trigger__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.6rem;
-  height: 1.6rem;
-  font-size: 1.1rem;
-  color: var(--gds-white);
-  background: var(--gds-success);
-  border-radius: 50%;
-}
-
-.govuk-trigger--detected .govuk-trigger__icon {
-  background: var(--gds-error);
-  border-radius: 0;
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
-  padding-top: 0.3rem;
-}
-
 .govuk-source {
   font-size: 1.1rem;
   margin: 0.25rem 0 0;
   word-break: break-word;
 }
 
-/* Historical judgement and system recommendation panels */
+/* AI Assistant recommendation panel */
 .govuk-judgement-panel {
   background: var(--gds-muted);
   padding: 0.75rem 1rem;
@@ -737,7 +711,8 @@ div[data-testid="stHtml"] {
   font-size: 1.1rem;
 }
 
-/* Dashboard: Filter by consultation ID label */
+/* Filter by consultation ID labels on the consultations list and the Dashboard */
+.st-key-consultation_filter [data-testid="stWidgetLabel"] p,
 .st-key-review_toolbar [data-testid="stWidgetLabel"] p {
   font-size: 1.2rem;
   font-weight: 700;

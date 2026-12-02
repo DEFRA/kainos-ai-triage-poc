@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import os
+from typing import Optional
 
 import psycopg
 import streamlit as st
@@ -11,6 +12,9 @@ from utilities.rds_utils import connect_to_database, fetch_rows
 # Session state keys set at sign-in; clearing session state signs the user out
 AUTHENTICATED_KEY = "authenticated"
 USERNAME_KEY = "username"
+ROLE_KEY = "role"
+# authentication.role that can see the Dashboard and the number of reviews per consultation
+ADMIN_ROLE = "admin"
 
 ABOUT_PROTOTYPE_HTML = """
 <div class="login-about">
@@ -21,17 +25,17 @@ ABOUT_PROTOTYPE_HTML = """
   <p>It aims to make it quicker and easier to identify which consultations are unnecessary, and remove some
   of the manual steps involved in this process such as copying and pasting data between systems.</p>
   <p>This is a quick test to explore a concept, to help make a decision about whether we should invest more
-  in this area. It is not a system that we will ask you to use in your daily work, or which will be
+  in this area. It is not an AI Assistant that we will ask you to use in your daily work, or which will be
   implemented as it looks today.</p>
-  <h2>What the system currently does</h2>
+  <h2>What the AI Assistant currently does</h2>
   <ul>
     <li>pulls in the consultation</li>
     <li>extracts data from the email, attached documents, and documents hosted on the LPA website</li>
     <li>integrates with the IRZ tool to plot the site and see if it hits any IRZ triggers</li>
     <li>recommends whether the consultation is necessary or unnecessary</li>
-    <li>allows you to review the system’s recommendation and judge if it was correct</li>
+    <li>allows you to review the AI Assistant’s recommendation and judge if it was correct</li>
   </ul>
-  <h2>What the system does not do</h2>
+  <h2>What the AI Assistant does not do</h2>
   <ul>
     <li>integrate with Casework Tracker or NE Maps</li>
     <li>show the case history</li>
@@ -78,6 +82,18 @@ def authenticate_user(username: str, password: str) -> bool:
     return verify_password(password, stored_hash) and row is not None
 
 
+def get_user_role(username: str) -> Optional[str]:
+    """The user's authentication.role ('admin' or 'user'), or None if the user doesn't exist."""
+    with connect_to_database() as connection:
+        rows = fetch_rows(connection, "SELECT role FROM authentication WHERE username = %s", (username,))
+    return rows[0]["role"] if rows else None
+
+
+def is_admin() -> bool:
+    """Whether the signed-in user has the admin role."""
+    return st.session_state.get(ROLE_KEY) == ADMIN_ROLE
+
+
 def require_login() -> None:
     # Signed-in users see the app; the router applies the styles and renders sign-out in the service navigation
     if st.session_state.get(AUTHENTICATED_KEY):
@@ -99,12 +115,14 @@ def require_login() -> None:
         if submitted:
             try:
                 authenticated = authenticate_user(username, password)
+                role = get_user_role(username) if authenticated else None
             except (KeyError, ValueError, psycopg.Error):
                 st.error("Sign-in is unavailable. Try again, or contact an administrator if it keeps happening.")
                 st.stop()
             if authenticated:
                 st.session_state[AUTHENTICATED_KEY] = True
                 st.session_state[USERNAME_KEY] = username
+                st.session_state[ROLE_KEY] = role
                 st.rerun()
             st.error("Incorrect username or password.")
     st.stop()

@@ -8,18 +8,18 @@ import pandas as pd
 from utilities.consultation_queries import PLACEHOLDER, RECOMMENDATION_LABELS, get_consultations_table
 from utilities.rds_utils import connect_to_database, fetch_rows, insert_review
 
-# Phrased as a question so it reads as the reviewer's answer about the system recommendation
-HUMAN_AGREES_COLUMN = "Human agrees with system?"
+# Phrased as a question so it reads as the reviewer's answer about the AI Assistant recommendation
+HUMAN_AGREES_COLUMN = "Human agrees with AI Assistant?"
 # Review Comparison table headings, in display order
 REVIEW_COMPARISON_COLUMNS = [
     "Consultation ID",
     "Historical judgement",
-    "System recommendation",
-    "System confidence",
+    "AI Assistant recommendation",
+    "AI Assistant confidence",
     HUMAN_AGREES_COLUMN,
     "Job reviewed",
 ]
-# reviews.agree_disagree -> answer in the Human agrees with system? column
+# reviews.agree_disagree -> answer in the Human agrees with AI Assistant? column
 HUMAN_AGREES_LABELS = {"agree": "Yes", "disagree": "No"}
 # Job folders in S3 are named after the time the job ran, e.g. 20261127-121704
 JOB_ID_FORMAT = "%Y%m%d-%H%M%S"
@@ -70,8 +70,8 @@ def get_review_comparison() -> pd.DataFrame:
                 "Consultation ID": row["consultation_id"],
                 "Historical judgement": RECOMMENDATION_LABELS.get(row["historical_judgement"], PLACEHOLDER),
                 # Saved with the review, so a re-import can't change them; N/A if the run had no decision
-                "System recommendation": RECOMMENDATION_LABELS.get(row["system_recommendation"], PLACEHOLDER),
-                "System confidence": row["system_confidence"].capitalize() if row["system_confidence"] else PLACEHOLDER,
+                "AI Assistant recommendation": RECOMMENDATION_LABELS.get(row["system_recommendation"], PLACEHOLDER),
+                "AI Assistant confidence": row["system_confidence"].capitalize() if row["system_confidence"] else PLACEHOLDER,
                 HUMAN_AGREES_COLUMN: HUMAN_AGREES_LABELS.get(row["agree_disagree"], PLACEHOLDER),
                 "Job reviewed": _job_label(row["job_id"], row["latest_run"]),
             }
