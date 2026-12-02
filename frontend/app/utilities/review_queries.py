@@ -68,7 +68,7 @@ def get_review_comparison() -> pd.DataFrame:
                 "Consultation ID": row["consultation_id"],
                 # Not available yet; there is no stored historical judgement
                 "Historical judgement": PLACEHOLDER,
-                # Saved with the review, so a re-import can't change them; N/A if the run had no decision or was replaced before they were saved
+                # Saved with the review, so a re-import can't change them; N/A if the run had no decision
                 "System recommendation": RECOMMENDATION_LABELS.get(row["system_recommendation"], PLACEHOLDER),
                 "System confidence": row["system_confidence"].capitalize() if row["system_confidence"] else PLACEHOLDER,
                 HUMAN_AGREES_COLUMN: HUMAN_AGREES_LABELS.get(row["agree_disagree"], PLACEHOLDER),
