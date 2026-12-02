@@ -28,6 +28,8 @@ _REVIEW_COMPARISON_QUERY = """
 SELECT
     -- reviews.consultation_id
     r.consultation_id,
+    -- consultations.historical_judgement: from the S3 label folder the run.json was imported from
+    c.historical_judgement,
     -- reviews.system_recommendation: the run.json stage_outputs.decision.classification the reviewer was shown
     r.system_recommendation,
     -- reviews.system_confidence: the run.json stage_outputs.decision.confidence the reviewer was shown
@@ -66,8 +68,7 @@ def get_review_comparison() -> pd.DataFrame:
         [
             {
                 "Consultation ID": row["consultation_id"],
-                # Not available yet; there is no stored historical judgement
-                "Historical judgement": PLACEHOLDER,
+                "Historical judgement": RECOMMENDATION_LABELS.get(row["historical_judgement"], PLACEHOLDER),
                 # Saved with the review, so a re-import can't change them; N/A if the run had no decision
                 "System recommendation": RECOMMENDATION_LABELS.get(row["system_recommendation"], PLACEHOLDER),
                 "System confidence": row["system_confidence"].capitalize() if row["system_confidence"] else PLACEHOLDER,

@@ -77,9 +77,13 @@ def _documents_table(documents: list[dict[str, Any]]) -> None:
             except (BotoCoreError, ClientError):
                 links_unavailable = True
         rows.append({
-            "Document name": document["name"],
-            "Document description": document["description"],
+            "Document": document["name"],
+            "Type": document["type"],
+            "Description": document["description"],
+            "Priority": document["priority"],
+            "Priority reason": document["priority_reason"],
             "Status": document["status"],
+            # Empty for documents that weren't retrieved, so they have no View document link
             "View": url,
         })
     st.dataframe(
@@ -107,12 +111,24 @@ def _site_map(polygon: list[list[float]], consultation_id: str) -> None:
 def _irz_table(rows: list[dict[str, str]]) -> str:
     body = "".join(
         f'<tr><td><strong>{escape(row["type"])}</strong> {_info("Reason: " + row["reason"])}</td>'
-        f'<td>{escape(row["irz_text"])}</td><td>{escape(row["human_review_required"])}</td></tr>'
+        f'<td>{escape(row["irz_text"])}</td></tr>'
         for row in rows
-    ) or '<tr><td colspan="3">No IRZ consultation types found</td></tr>'
+    ) or '<tr><td colspan="2">No IRZ consultation types found</td></tr>'
     return (
-        '<table class="govuk-table"><thead><tr><th>IRZ consultation type</th><th>IRZ text</th>'
-        f'<th>Human review required</th></tr></thead><tbody>{body}</tbody></table>'
+        '<table class="govuk-table"><thead><tr><th>IRZ consultation type</th><th>IRZ text</th></tr></thead>'
+        f'<tbody>{body}</tbody></table>'
+    )
+
+
+def _advice_table(rows: list[dict[str, str]]) -> str:
+    # Response paragraphs use newlines between paragraphs
+    body = "".join(
+        f'<tr><td>{escape(row["guidance"])}</td><td>{escape(row["response"]).replace("\n", "<br>")}</td></tr>'
+        for row in rows
+    ) or '<tr><td colspan="2">No advice paragraphs found</td></tr>'
+    return (
+        '<table class="govuk-table"><thead><tr><th>Guidance</th><th>Response</th></tr></thead>'
+        f'<tbody>{body}</tbody></table>'
     )
 
 
@@ -163,17 +179,15 @@ left_column, right_column = st.columns(2, gap="large")
 left_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_LEFT]))
 right_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_RIGHT]))
 
-# LPA website document retrieval: every document is treated as relevant for now
-st.html('<h2 class="govuk-heading-l">LPA website document retrieval</h2><h3 class="govuk-heading-m">Relevant documents</h3>')
+# LPA website document retrieval: one table of every document listed on the LPA website
+st.html('<h2 class="govuk-heading-l">LPA website document retrieval</h2>')
 if detail["documents"]:
     _documents_table(detail["documents"])
 else:
     st.html(f'<p class="govuk-body">{PLACEHOLDER}</p>')
-with st.expander("Other documents"):
-    st.html(f'<p class="govuk-body">{PLACEHOLDER}</p>')
 st.html(_source_line(detail["lpa_website"]))
 
-# Spatial screening: site polygon on a map, then IRZ consultation types found in the documents
+# Spatial screening: site polygon on a map, then the IRZ consultation types that apply to the site
 st.html('<h2 class="govuk-heading-l">Spatial screening</h2><h3 class="govuk-heading-m">Site location</h3>')
 if detail["polygon"]:
     _site_map(detail["polygon"], detail["consultation_id"])
@@ -181,7 +195,7 @@ else:
     st.html(f'<p class="govuk-body">Site boundary: {PLACEHOLDER}</p>')
 st.html(_irz_table(detail["irz_consultation_types"]))
 with st.expander("Advice paragraphs"):
-    st.html(f'<p class="govuk-body">{PLACEHOLDER}</p>')
+    st.html(_advice_table(detail["advice_paragraphs"]))
 
 # Potential trigger(s): any IRZ consultation type in the table counts as a trigger
 st.html(
