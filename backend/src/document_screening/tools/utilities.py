@@ -145,7 +145,8 @@ def parse_prioritization(
     unexpected_ids = []
     required_fields = {"id", "priority", "uncertain", "reason"}
     for record in records:
-        if not isinstance(record, dict) or set(record) != required_fields:
+        # Extra keys (e.g. echoed document metadata) are ignored; only required fields are used.
+        if not isinstance(record, dict) or not required_fields <= set(record):
             raise ValueError("Each prioritization record must contain id, priority, uncertain, and reason.")
         document_id = record["id"]
         # Numeric IDs are accepted because callers may send documents as numbers.

@@ -20,6 +20,7 @@ Your output is the single final set of **fields** and **signals** for the whole 
 10. Combine all batches' `limitations` and `notes`, removing exact duplicates. The preparation warnings supplied with the metadata are added to `limitations` automatically, so do not repeat them.
 11. Recalculate `confidence` and `reason` for the consolidated value. Never raise confidence above what the supporting evidence justifies.
 12. A signal's `confidence` is always `high`, `medium` or `low`, never `null`, including for `no_signal`. If batches reported `null` for a `no_signal`, use the extraction instructions' definition of `no_signal` confidence instead.
+13. A signal's `classification` is only ever `yes` or `no_signal`; `conflicting` and other field statuses never apply to signals. When batches disagree about a signal, apply rule 8 and explain the disagreement in the signal's `reason`. A `yes` signal must include its supporting evidence, and a `no_signal` signal must have `evidence: []`.
 
 ## Output
 

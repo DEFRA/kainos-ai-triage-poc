@@ -12,6 +12,7 @@ from backend.src.document_screening.tools.utilities import (
     match_document_priority_rule,
     merge_document_findings,
     parse_document_findings,
+    parse_prioritization,
 )
 from document_screening_fixtures import valid_document_findings
 
@@ -62,6 +63,23 @@ class DocumentPriorityRuleTests(unittest.TestCase):
         settings = load_prioritization_config()
         self.assertTrue(settings["must_document_patterns"])
         self.assertTrue(settings["skip_document_type_patterns"])
+
+    def test_prioritization_ignores_echoed_metadata_but_requires_fields(self):
+        response = json.dumps({"documents": [{
+            "id": 1, "published": "06 Jan 2026", "type": "Plans", "drawing_number": None,
+            "description": "ELEVATION DRAWING", "priority": "skip", "uncertain": False,
+            "reason": "Elevation drawing.",
+        }]})
+        records, warnings = parse_prioritization(response, ["1"])
+        self.assertEqual(records, [
+            {"id": "1", "priority": "skip", "uncertain": False, "reason": "Elevation drawing."},
+        ])
+        self.assertEqual(warnings, [])
+        with self.assertRaisesRegex(ValueError, "must contain id, priority"):
+            parse_prioritization(
+                json.dumps({"documents": [{"id": 1, "priority": "skip", "uncertain": False}]}),
+                ["1"],
+            )
 
 
 class DocumentScreeningUtilitiesTests(unittest.TestCase):

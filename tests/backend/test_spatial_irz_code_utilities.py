@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from backend.src.spatial_screening.tools.utilities import (
@@ -29,6 +30,30 @@ class InternalIRZCodeUtilityTests(unittest.TestCase):
 		self.assertEqual(parse_irz_category_answers('Result: {"answers": [],}', []), [])
 		with self.assertRaisesRegex(ValueError, "answers.*array"):
 			parse_irz_category_answers('Result: {"answers": "invalid",}', [])
+
+	def test_option_text_matches_after_whitespace_normalisation(self):
+		categories = map_internal_irz_codes([{"irz_code": "2000000000000"}])
+		offered_text = categories[0]["options"][0]["text"]
+		# The shipped table has non-breaking spaces around EXCEPT; they are normalised on load.
+		self.assertEqual(
+			offered_text, "2. ALL PLANNING APPLICATIONS - EXCEPT HOUSEHOLDER APPLICATIONS.",
+		)
+		answers = [
+			{
+				"category": category["name"], "value": 0, "text": "Not applicable",
+				"confidence": "high", "reason": "Not relevant.", "evidence": [],
+			}
+			for category in categories
+		]
+		answers[0] |= {
+			"value": 2,
+			"text": "2.  ALL PLANNING APPLICATIONS -\u00a0EXCEPT HOUSEHOLDER APPLICATIONS. ",
+		}
+		parsed = parse_irz_category_answers(json.dumps({"answers": answers}), categories)
+		self.assertEqual(parsed[0]["text"], offered_text)
+		answers[0]["text"] = "2. ALL PLANNING APPLICATIONS."
+		with self.assertRaisesRegex(ValueError, "does not match its value"):
+			parse_irz_category_answers(json.dumps({"answers": answers}), categories)
 
 	def test_parse_internal_link_extracts_each_record(self):
 		records = parse_internal_irz_codes(INTERNAL_LINK_WITH_THREE_RECORDS)

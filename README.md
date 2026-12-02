@@ -431,10 +431,13 @@ the API orchestrator.
 `max_concurrent_pre_screening_calls` in
 [document_screening.yaml](environment/configs/document_screening.yaml) control
 batching: a batch closes at the document limit or before exceeding the character
-limit, and a single larger document is screened alone. `clean_document_text`
+limit. A larger document is split (by pages, text, sheets or cells) into separate
+batches, halving again until every part fits or cannot be split further.
+`clean_document_text`
 collapses whitespace, shortens separator runs and drops repeated PDF page
 headers/footers before text is sent. A failed batch stops the stage; retries are only the model config's
-`max_attempts`. One very large document can still exceed a model's context.
+`max_attempts`. The limit counts characters, not tokens, so a part can still
+exceed a model's context.
 
 Before ranking, `must_document_patterns` (matched against each document's type and
 description) and `skip_document_type_patterns` (matched against its type) in the

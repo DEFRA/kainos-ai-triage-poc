@@ -168,8 +168,9 @@ def map_internal_irz_codes(irz_codes, code_table_path=None):
             raise ValueError("IRZ code table contains an invalid or duplicate category.")
         table[digit] = {
             "name": category_name,
+            # Collapsing whitespace removes non-breaking spaces copied into the table.
             "descriptions": {
-                option_value: (row.get(option_value) or "").strip()
+                option_value: " ".join((row.get(option_value) or "").split())
                 for option_value in ("1", "2", "3", "4", "5", "6")
             },
         }
@@ -271,10 +272,14 @@ def parse_irz_category_answers(response, categories):
             raise ValueError(
                 f"The selected value for {category_name!r} was not offered."
             )
-        if answer["text"] != allowed_options[category_name][value]:
+        offered_text = allowed_options[category_name][value]
+        if not isinstance(answer["text"], str) or (
+            " ".join(answer["text"].split()) != " ".join(offered_text.split())
+        ):
             raise ValueError(
                 f"The selected text for {category_name!r} does not match its value."
             )
+        answer["text"] = offered_text
         confidence_levels = {"high": "High", "medium": "Medium", "low": "Low"}
         confidence_key = answer["confidence"].strip().casefold() if isinstance(answer["confidence"], str) else None
         if confidence_key not in confidence_levels:

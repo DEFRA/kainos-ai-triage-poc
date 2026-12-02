@@ -80,3 +80,5 @@ Return exactly one valid JSON object, with no Markdown fences or commentary.
 ```
 
 Include every supplied `id` exactly once, in the order supplied, copying each `id` exactly as given (it may be a short document number). Do not invent IDs or add other fields.
+
+Each document object must contain only `id`, `priority`, `uncertain` and `reason`, even when only one document is supplied. Do not copy the supplied metadata, such as `published`, `type`, `drawing_number` or `description`, into your response.

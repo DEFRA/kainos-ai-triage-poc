@@ -4,8 +4,8 @@ model_configs:
   document_screening:
     prioritization: environment/model_configs/bedrock-aws-gemma-3-27b.yaml
     pre_screening: environment/model_configs/bedrock-aws-gemma-3-27b.yaml
-    screening: environment/model_configs/bedrock-aws-gemma-3-27b.yaml
-  spatial_screening: environment/model_configs/bedrock-aws-gpt-oss-120b.yaml
+    screening: environment/model_configs/bedrock-claude-sonnet-5.yaml
+  spatial_screening: environment/model_configs/bedrock-claude-sonnet-5.yaml
 
 required_fields:
   case_intake:

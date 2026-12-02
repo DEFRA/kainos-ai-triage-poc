@@ -548,11 +548,11 @@ class S3DocumentAgentTests(unittest.TestCase):
         self.assertEqual(set(self.objects), {"case/run/KEY-metadata.json"})
         self.lpa.download_documents_concurrently.assert_not_called()
 
-    def test_large_documents_get_their_own_batch_and_text_is_cleaned(self):
+    def test_large_documents_are_split_across_batches_and_text_is_cleaned(self):
         config_path = self.root / "sized.yaml"
         config_path.write_text(
             "document_screening:\n  pre_screening_batch_size: 3\n"
-            "  max_pre_screening_batch_characters: 2000\nlpa: {}\n",
+            "  max_pre_screening_batch_characters: 3000\nlpa: {}\n",
             encoding="utf-8",
         )
         for document in self.ranking:
@@ -567,11 +567,62 @@ class S3DocumentAgentTests(unittest.TestCase):
         result = self.run_agent(s3_client=self.s3, implementation_config_path=config_path)
 
         self.assertEqual(
-            [batch["document_ids"] for batch in result["pre_screening"]], [["11"], ["12"], ["13"]],
+            [batch["document_ids"] for batch in result["pre_screening"]],
+            [["11"], ["12"], ["12"], ["13"]],
         )
-        self.assertGreater(result["pre_screening"][1]["document_characters"], 2000)
-        self.assertEqual(result["sources"][0]["pages"][0]["text"], "Short text")
-        self.assertNotIn("-----", result["sources"][1]["pages"][0]["text"])
+        self.assertLessEqual(result["pre_screening"][1]["document_characters"], 3000)
+        self.assertLessEqual(result["pre_screening"][2]["document_characters"], 3000)
+        batch_calls = sorted(
+            (call for call in self.llm.generate.call_args_list
+             if call.args[0].startswith("Pre-screening batch")),
+            key=lambda call: call.args[0],
+        )
+        split_text = []
+        for call in batch_calls:
+            sources = self.prompt_source_data(call.args[0])["sources"]
+            if any(source["id"] == "12" for source in sources):
+                split_text.append(sources[0]["pages"][0]["text"])
+        self.assertEqual(len(split_text), 2)
+        self.assertTrue(all("-----" not in text for text in split_text))
+
+    def test_halves_still_over_the_limit_are_split_again(self):
+        config_path = self.root / "sized.yaml"
+        config_path.write_text(
+            "document_screening:\n  pre_screening_batch_size: 3\n"
+            "  max_pre_screening_batch_characters: 3000\nlpa: {}\n",
+            encoding="utf-8",
+        )
+        for document in self.ranking:
+            document["priority"] = "must"
+        long_text = "Long report text " * 600
+
+        def parse_sized_pdf(document_path, directory, **kwargs):
+            text = long_text if document_path.stem == "12" else "Short text"
+            return [ParsedPage(document_path, 1, text, None, False)]
+
+        self.parser.side_effect = parse_sized_pdf
+
+        result = self.run_agent(s3_client=self.s3, implementation_config_path=config_path)
+
+        split_batches = [
+            batch for batch in result["pre_screening"] if batch["document_ids"] == ["12"]
+        ]
+        self.assertGreater(len(split_batches), 2)
+        self.assertTrue(all(batch["document_characters"] <= 3000 for batch in split_batches))
+        batch_prompts = sorted(
+            (
+                call.args[0] for call in self.llm.generate.call_args_list
+                if call.args[0].startswith("Pre-screening batch")
+            ),
+            key=lambda prompt: int(prompt.split()[2]),
+        )
+        split_text = [
+            source["pages"][0]["text"]
+            for prompt in batch_prompts
+            for source in self.prompt_source_data(prompt)["sources"]
+            if source["id"] == "12"
+        ]
+        self.assertEqual("".join(split_text), long_text.strip())
 
     def test_malformed_prioritization_response_is_uploaded(self):
         self.ranking[0]["priority"] = "essential"

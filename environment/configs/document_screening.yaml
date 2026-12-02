@@ -8,8 +8,9 @@ document_screening:
   pre_screening_batch_size: 3
   max_concurrent_pre_screening_calls: 3
   # A batch also closes before it would exceed this many characters of prepared
-  # document JSON; a single larger document is screened alone. Real tokens were
-  # roughly characters / 2 for planning documents: 141k passed, 246k failed.
+  # document JSON; a larger document is split across batches until each part fits.
+  # Real tokens were roughly characters / 2 for planning documents: 141k passed,
+  # 246k failed.
   max_pre_screening_batch_characters: 150000
   # Shorten separator runs, collapse whitespace and drop repeated PDF page
   # headers/footers before text is sent to the model.

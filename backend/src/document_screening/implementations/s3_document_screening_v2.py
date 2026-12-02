@@ -6,6 +6,7 @@ that consolidates the batch outputs into the validated findings schema.
 """
 
 import contextvars
+import copy
 import json
 import tempfile
 import warnings
@@ -451,17 +452,110 @@ def run_s3_document_screening(
             # renumbered within each batch so they match that call.
             batch_size = settings["pre_screening_batch_size"]
             max_batch_characters = settings["max_pre_screening_batch_characters"]
+            def split_source(source: dict) -> list[dict]:
+                source_characters = len(json.dumps(source, ensure_ascii=False, indent=2))
+                if source_characters <= max_batch_characters:
+                    return [source]
+
+                pages = source.get("pages")
+                if isinstance(pages, list) and len(pages) >= 2:
+                    midpoint = len(pages) // 2
+                    parts = []
+                    for part_pages in (pages[:midpoint], pages[midpoint:]):
+                        part = copy.deepcopy(source)
+                        part["pages"] = part_pages
+                        parts.append(part)
+                    return parts
+
+                if isinstance(pages, list) and len(pages) == 1:
+                    page = copy.deepcopy(pages[0])
+                    page_text = page.get("text")
+                    if isinstance(page_text, str) and page_text:
+                        empty_page = copy.deepcopy(source)
+                        empty_page["pages"] = [copy.deepcopy(page) | {"text": ""}]
+                        available_characters = max(1, max_batch_characters - len(json.dumps(empty_page, ensure_ascii=False, indent=2)))
+                        midpoint = min(len(page_text) // 2, available_characters)
+                        if midpoint:
+                            first = copy.deepcopy(source)
+                            second = copy.deepcopy(source)
+                            first_page = copy.deepcopy(page)
+                            second_page = copy.deepcopy(page)
+                            first_page["text"] = page_text[:midpoint]
+                            second_page["text"] = page_text[midpoint:] 
+                            first["pages"] = [first_page]
+                            second["pages"] = [second_page]
+                            return [first, second]
+
+                text = source.get("text")
+                if isinstance(text, str) and text:
+                    empty_source = copy.deepcopy(source)
+                    empty_source["text"] = ""
+                    available_characters = max(1, max_batch_characters - len(json.dumps(empty_source, ensure_ascii=False, indent=2)))
+                    midpoint = min(len(text) // 2, available_characters)
+                    if midpoint:
+                        first = copy.deepcopy(source)
+                        second = copy.deepcopy(source)
+                        first["text"] = text[:midpoint]
+                        second["text"] = text[midpoint:] 
+                        return [first, second]
+
+                sheets = source.get("sheets")
+                if isinstance(sheets, list) and len(sheets) == 1:
+                    sheet = copy.deepcopy(sheets[0])
+                    cells = sheet.get("cells")
+                    if isinstance(cells, list) and len(cells) >= 2:
+                        midpoint = len(cells) // 2
+                        first = copy.deepcopy(source)
+                        second = copy.deepcopy(source)
+                        first_sheet = copy.deepcopy(sheet)
+                        second_sheet = copy.deepcopy(sheet)
+                        first_sheet["cells"] = cells[:midpoint]
+                        second_sheet["cells"] = cells[midpoint:] 
+                        first["sheets"] = [first_sheet]
+                        second["sheets"] = [second_sheet]
+                        return [first, second]
+
+                if isinstance(sheets, list) and len(sheets) >= 2:
+                    midpoint = len(sheets) // 2
+                    parts = []
+                    for part_sheets in (sheets[:midpoint], sheets[midpoint:]):
+                        part = copy.deepcopy(source)
+                        part["sheets"] = part_sheets
+                        parts.append(part)
+                    return parts
+
+                return [source]
+
             source_groups = []
             group_characters = []
+            split_batch_just_added = False
             for source in sources:
                 source_characters = len(json.dumps(source, ensure_ascii=False, indent=2))
-                if source_characters > max_batch_characters:
+                source_parts = split_source(source)
+                # Halves can still exceed the limit, so keep splitting until no part changes.
+                while True:
+                    next_parts = [piece for part in source_parts for piece in split_source(part)]
+                    if len(next_parts) == len(source_parts):
+                        break
+                    source_parts = next_parts
+                if len(source_parts) > 1:
                     print(
                         f"[document screening] WARNING: Document {source['id']} has "
                         f"{source_characters:,} characters, more than "
-                        f"max_pre_screening_batch_characters; screening it alone."
+                        f"max_pre_screening_batch_characters; splitting it into "
+                        f"{len(source_parts)} batches."
                     )
-                if source_groups and (
+                    for source_part in source_parts:
+                        part_characters = len(json.dumps(source_part, ensure_ascii=False, indent=2))
+                        source_groups.append([source_part])
+                        group_characters.append(part_characters)
+                    split_batch_just_added = True
+                    continue
+                if split_batch_just_added:
+                    source_groups.append([source])
+                    group_characters.append(source_characters)
+                    split_batch_just_added = False
+                elif source_groups and (
                     len(source_groups[-1]) < batch_size
                     and group_characters[-1] + source_characters <= max_batch_characters
                 ):
