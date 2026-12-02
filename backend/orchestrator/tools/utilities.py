@@ -26,7 +26,7 @@ def load_model_configs(config_path: Path) -> dict[str, Path | dict[str, Path]]:
     model_configs = config.get("model_configs", {})
     if not isinstance(model_configs, dict):
         raise ValueError("'model_configs' config section must be a mapping.")
-    supported_stages = {"case_intake", "document_screening", "spatial_screening"}
+    supported_stages = {"case_intake", "document_screening", "spatial_screening", "decision"}
     if model_configs.keys() - supported_stages:
         raise ValueError("'model_configs' contains an unsupported stage.")
     project_root = Path(__file__).resolve().parents[3]

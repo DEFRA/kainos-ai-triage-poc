@@ -6,6 +6,8 @@ model_configs:
     pre_screening: environment/model_configs/bedrock-aws-gemma-3-27b.yaml
     screening: environment/model_configs/bedrock-claude-sonnet-5.yaml
   spatial_screening: environment/model_configs/bedrock-claude-sonnet-5.yaml
+  # Used only by routes whose decision stage calls a model (s3_v4 onwards).
+  decision: environment/model_configs/bedrock-aws-nova-pro.yaml
 
 required_fields:
   case_intake:

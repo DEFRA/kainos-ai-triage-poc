@@ -17,8 +17,8 @@ requires Field objects for `lpa_reference_id` and `lpa_website`, plus the seven
 case-intake signals used by the decision stage.
 
 Optional `model_configs` entries in [orchestrator.yaml](environment/configs/orchestrator.yaml)
-select separate model YAML files for `case_intake`, `document_screening`, and
-`spatial_screening`. `document_screening` may be one path or a mapping with
+select separate model YAML files for `case_intake`, `document_screening`,
+`spatial_screening` and `decision` (used only by `s3_decision_v4`). `document_screening` may be one path or a mapping with
 `prioritization`, `pre_screening` and `screening` paths for the S3 document
 agent's three model calls; the standard API agent uses the `pre_screening` entry.
 Use absolute paths or paths relative to the repository root;
@@ -550,7 +550,7 @@ and chains the original cause.
 ### S3 decision
 
 The S3 decision implementations write `<prefix>/decision.json` to S3. Their inputs are the stage
-outputs passed by the caller, and the rules are deterministic.
+outputs passed by the caller, and the classification rules are deterministic.
 
 - [s3_decision_v1.py](backend/src/decision/implementations/s3_decision_v1.py): the rules of the
   [decision module](backend/src/decision/implementations/decision_module.py); every checklist item
@@ -562,6 +562,20 @@ outputs passed by the caller, and the rules are deterministic.
   solutions counted under 1k: 1k is `yes` when any IRZ category answer is above zero or any strategic
   solution applies. It requires `spatial_screening.strategic_solution_answers` (an empty list when
   there are none).
+- [s3_decision_v4.py](backend/src/decision/implementations/s3_decision_v4.py): the v3 rules, then
+  one model call ([review_decision_v1.md](backend/src/decision/prompts/review_decision_v1.md)) given
+  the proposal summary and the rule decision. It adds `reason` (at most two sentences explaining the
+  rule decision), `opinion` (`agreement`: `agree`, `disagree` or `uncertain`, plus a 2-5 sentence
+  `commentary`; advisory only) and `review_model`. The classification is never taken from the model.
+  If the call or validation fails, `reason` and `opinion` are null, `review_error` says why, the raw
+  response (if any) is uploaded as `decision-review-response.txt`, and the rule decision is still
+  stored. The model is set by `model_configs.decision` in
+  [orchestrator.yaml](environment/configs/orchestrator.yaml).
+
+In every version, the 1j and 1k reason lines name each IRZ category or strategic solution with its
+value (or whether it applies), option text and confidence, and their evidence entries carry a
+`finding` label naming the category or strategic solution. This output-only change to the shared
+decision tools applies to all routes; answers and classifications are unchanged.
 
 To compare the decision implementations on stored runs without model or external calls, download
 the `run.json` files and run `uv run python tests/backend/rescore_decisions.py <runs directory>`.
@@ -598,6 +612,7 @@ added to `errors` and does not raise.
 | `s3_v1` (as at `1d73f70`) | [s3_orchestrator_v1](backend/orchestrator/implementations/s3_orchestrator_v1.py) | `s3_case_intake_v1` + `case_intake_extraction_v1` | `s3_document_screening_v2` + `prioritize_documents_v1`, `screen_documents_v1`, `consolidate_findings_v1` | `s3_spatial_screening_v1` + `answer_irz_category_v1` | `s3_decision_v1` |
 | `s3_v2` (1c-1e as flags, tightened prompts) | [s3_orchestrator_v2](backend/orchestrator/implementations/s3_orchestrator_v2.py) | `s3_case_intake_v1` + `case_intake_extraction_v2` | `s3_document_screening_v2` + `prioritize_documents_v1`, `screen_documents_v2`, `consolidate_findings_v1` | `s3_spatial_screening_v2` + `answer_irz_category_v2` | `s3_decision_v2` |
 | `s3_v3` (strategic solutions in 1k) | [s3_orchestrator_v3](backend/orchestrator/implementations/s3_orchestrator_v3.py) | as `s3_v2` | as `s3_v2` | `s3_spatial_screening_v3` + `answer_irz_category_v3` | `s3_decision_v3` |
+| `s3_v4` (decision reason and opinion) | [s3_orchestrator_v4](backend/orchestrator/implementations/s3_orchestrator_v4.py) | as `s3_v2` | as `s3_v2` | as `s3_v3` | `s3_decision_v4` + `review_decision_v1` |
 
 Implementations with no route: `s3_document_screening_v1` (earlier S3 document agent without
 consolidation), and the local `prioritized_document_agent` and `spatial_agent`

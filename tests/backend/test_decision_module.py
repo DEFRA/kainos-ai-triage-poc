@@ -109,8 +109,15 @@ class DecisionModuleTests(unittest.TestCase):
         self.assertEqual(irz_item["confidence"], "high")
         self.assertEqual(irz_item["evidence"][0], {
             "stage": "spatial_screening",
+            "finding": "All Consultations",
             "evidence": {"source": "planning statement", "quote": "Housing"},
         })
+        # Each IRZ answer keeps its category, value, option text and confidence in 1k.
+        self.assertIn(
+            "spatial_screening: Residential: value 0 (Not applicable), high confidence. "
+            "Development is not applicable.",
+            irz_item["reason"].splitlines(),
+        )
         document_item = next(
             item for item in result["checklist"] if item["guidance_id"] == "1c"
         )
@@ -328,7 +335,12 @@ class StrategicSolutionDecisionTests(unittest.TestCase):
         self.assertEqual(irz_item["guidance_id"], "1k")
         self.assertTrue(irz_item["answer"])
         self.assertEqual(irz_item["confidence"], "medium")
-        self.assertIn("Strategic solution 21401", irz_item["reason"])
+        self.assertIn(
+            "spatial_screening: Strategic solution 21401: applies yes, medium confidence. "
+            "One new dwelling is proposed.",
+            irz_item["reason"].splitlines(),
+        )
+        self.assertEqual(irz_item["evidence"][-1]["finding"], "Strategic solution 21401")
         self.assertEqual(irz_item["evidence"][-1]["evidence"]["quote"], "Erection of dwelling")
         self.assertEqual(result["classification"], "necessary")
         self.assertEqual(result["confidence"], "medium")

@@ -220,18 +220,20 @@ class S3OrchestratorRouteTests(unittest.TestCase):
                "case_intake_extraction_v2.md", "screen_documents_v2.md"),
         "v3": ("s3_spatial_screening_v3", "s3_decision_v3",
                "case_intake_extraction_v2.md", "screen_documents_v2.md"),
+        "v4": ("s3_spatial_screening_v3", "s3_decision_v4",
+               "case_intake_extraction_v2.md", "screen_documents_v2.md"),
     }
 
-    def _run_route(self, version, spatial_output, **arguments):
+    def _run_route(self, version, spatial_output, config=CONFIG, intake=None, **arguments):
         module_name = f"backend.orchestrator.implementations.s3_orchestrator_{version}"
         module = importlib.import_module(module_name)
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         config_path = Path(directory.name) / "orchestrator.yaml"
-        config_path.write_text(CONFIG, encoding="utf-8")
+        config_path.write_text(config, encoding="utf-8")
         mocks = {
             "intake": patch(f"{module_name}.execute_case_intake_stage",
-                            return_value={"email_extraction": case_intake()}),
+                            return_value={"email_extraction": intake or case_intake()}),
             "document": patch(f"{module_name}.run_s3_document_screening",
                               return_value=document_result()),
             "spatial": patch(f"{module_name}.run_s3_spatial_screening",
@@ -294,6 +296,18 @@ class S3OrchestratorRouteTests(unittest.TestCase):
         self.assertEqual(
             decision_input["spatial_screening"]["strategic_solution_answers"], strategic_answers
         )
+
+    def test_v4_passes_proposal_summary_and_decision_model_config(self):
+        intake = {**case_intake(), "proposal_summary": {"value": "Erection of 8 dwellings"}}
+        _module, mocks = self._run_route(
+            "v4", {**spatial_result(), "strategic_solution_answers": []},
+            config=CONFIG + "model_configs:\n  decision: /absolute/decision.yaml\n",
+            intake=intake,
+        )
+
+        decision_kwargs = mocks["decision"].call_args.kwargs
+        self.assertEqual(decision_kwargs["proposal_summary"], {"value": "Erection of 8 dwellings"})
+        self.assertEqual(decision_kwargs["model_config_path"], Path("/absolute/decision.yaml"))
 
 
 if __name__ == "__main__":

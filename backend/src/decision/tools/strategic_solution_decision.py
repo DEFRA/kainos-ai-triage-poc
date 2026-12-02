@@ -9,7 +9,7 @@ from .decision import _checklist_item, _or_confidence
 from .flagged_decision import run_decision_with_flags
 
 
-def _strategic_solution_findings(answers: object) -> list[tuple[str, dict, bool]]:
+def _strategic_solution_findings(answers: object) -> list[tuple[str, dict, bool, str]]:
     if not isinstance(answers, list):
         raise ValueError("strategic_solution_answers must be a list.")
     findings = []
@@ -23,12 +23,22 @@ def _strategic_solution_findings(answers: object) -> list[tuple[str, dict, bool]
         confidence = answer.get("confidence")
         if confidence is not None and not isinstance(confidence, str):
             raise ValueError(f"Strategic solution {answer['gis_ref']!r} has invalid confidence.")
+        confidence = confidence.lower() if confidence is not None else None
+        reason = answer.get("reason", "")
+        if not isinstance(reason, str):
+            raise ValueError(f"Strategic solution {answer['gis_ref']!r} reason must be text.")
+        details = f"applies {'yes' if answer['applies'] else 'no'}"
+        if confidence is not None:
+            details += f", {confidence} confidence"
         finding = {
-            "reason": f"Strategic solution {answer['gis_ref']}: {answer.get('reason', '')}",
-            "confidence": confidence.lower() if confidence is not None else None,
+            "reason": f"{details}. {reason}" if reason else details,
+            "confidence": confidence,
             "evidence": answer.get("evidence", []),
         }
-        findings.append(("spatial_screening", finding, answer["applies"]))
+        findings.append((
+            "spatial_screening", finding, answer["applies"],
+            f"Strategic solution {answer['gis_ref']}",
+        ))
     return findings
 
 
@@ -61,7 +71,7 @@ def run_decision_with_strategic_solutions(stage_outputs: dict) -> dict:
                 "evidence": item["evidence"] + strategic_item["evidence"],
                 "confidence": _or_confidence([
                     (item["answer"], item["confidence"]),
-                    *[(answer, finding["confidence"]) for _, finding, answer in findings],
+                    *[(answer, finding["confidence"]) for _, finding, answer, _ in findings],
                 ]),
             }
         checklist.append(item)
