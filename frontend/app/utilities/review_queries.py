@@ -5,7 +5,12 @@ from typing import Optional
 
 import pandas as pd
 
-from utilities.consultation_queries import PLACEHOLDER, RECOMMENDATION_LABELS, get_consultations_table
+from utilities.consultation_queries import (
+    PLACEHOLDER,
+    RECOMMENDATION_LABELS,
+    format_confidence,
+    get_consultations_table,
+)
 from utilities.rds_utils import connect_to_database, fetch_rows, insert_review
 
 # Phrased as a question so it reads as the reviewer's answer about the AI Assistant recommendation
@@ -71,7 +76,7 @@ def get_review_comparison() -> pd.DataFrame:
                 "Historical judgement": RECOMMENDATION_LABELS.get(row["historical_judgement"], PLACEHOLDER),
                 # Saved with the review, so a re-import can't change them; N/A if the run had no decision
                 "AI Assistant recommendation": RECOMMENDATION_LABELS.get(row["system_recommendation"], PLACEHOLDER),
-                "AI Assistant confidence": row["system_confidence"].capitalize() if row["system_confidence"] else PLACEHOLDER,
+                "AI Assistant confidence": format_confidence(row["system_confidence"]),
                 HUMAN_AGREES_COLUMN: HUMAN_AGREES_LABELS.get(row["agree_disagree"], PLACEHOLDER),
                 "Job reviewed": _job_label(row["job_id"], row["latest_run"]),
             }

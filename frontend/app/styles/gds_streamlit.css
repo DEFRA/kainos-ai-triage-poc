@@ -464,6 +464,135 @@ div[data-testid="stHorizontalBlock"]:has(.st-key-service_navigation) {
   margin: 0;
 }
 
+/* Long proposals show three lines until Show more opens the details element */
+.govuk-proposal:not(:has(details[open])) .govuk-table-cell {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.govuk-proposal summary {
+  display: inline-block;
+  margin-top: 0.25rem;
+  font-size: 1.1rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.govuk-proposal summary::-webkit-details-marker {
+  display: none;
+}
+
+.govuk-proposal summary span {
+  color: var(--gds-link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.govuk-proposal summary:hover span {
+  color: var(--gds-link-hover);
+  text-decoration-thickness: 3px;
+}
+
+.govuk-proposal summary:focus-visible {
+  outline: 3px solid var(--gds-focus);
+}
+
+.govuk-proposal details[open] .govuk-proposal__more,
+.govuk-proposal details:not([open]) .govuk-proposal__less {
+  display: none;
+}
+
+/* Processing column: the four stages as circles on a line, each with hover text */
+.govuk-flow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  /* Overrides the left padding Streamlit gives lists */
+  padding: 0 !important;
+  list-style: none;
+  /* The joining line, hidden behind each circle */
+  background: linear-gradient(var(--gds-border), var(--gds-border)) no-repeat center / 100% 2px;
+}
+
+.govuk-flow__step {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  border: 2px solid var(--gds-secondary-text);
+  border-radius: 50%;
+  background: var(--gds-white);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+}
+
+.govuk-flow__step--completed {
+  border-color: var(--gds-success);
+  background: var(--gds-success);
+  color: var(--gds-white);
+}
+
+.govuk-flow__step--completed::after {
+  content: "\2713";
+}
+
+.govuk-flow__step--failed {
+  border-color: var(--gds-error);
+  background: var(--gds-error);
+  color: var(--gds-white);
+}
+
+.govuk-flow__step--failed::after {
+  content: "!";
+}
+
+.govuk-flow .govuk-info__text {
+  top: 1.5rem;
+  line-height: 1.4;
+}
+
+.govuk-flow__step:hover .govuk-info__text,
+.govuk-flow:focus .govuk-flow__step--failed .govuk-info__text {
+  visibility: visible;
+}
+
+.govuk-flow__status {
+  margin: 0.3rem 0 0;
+  font-size: 0.95rem;
+  line-height: 1.3;
+}
+
+/* Key below the consultations table for the Processing column */
+.govuk-flow-key ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.5rem;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.govuk-flow-key li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+}
+
+.govuk-flow-key .govuk-flow__step {
+  cursor: default;
+}
+
 /* Pagination */
 .st-key-govuk_pagination {
   gap: 1.25rem;
@@ -588,7 +717,8 @@ div[data-testid="stHorizontalBlock"]:has(.st-key-service_navigation) {
   border: 2px solid var(--gds-text);
   font-size: 0.95rem;
   font-weight: 400;
-  white-space: normal;
+  /* Keeps line breaks, e.g. between Source and Confidence */
+  white-space: pre-line;
   visibility: hidden;
 }
 
@@ -627,6 +757,19 @@ div[data-testid="stHtml"] {
   height: 0.9rem;
   border-radius: 50%;
   background: var(--gds-error);
+}
+
+/* Priority key below the documents tables */
+.govuk-priority-key p,
+.govuk-priority-key li {
+  font-size: 1.1rem;
+  line-height: 1.4;
+  margin: 0 0 0.2rem;
+}
+
+.govuk-priority-key ul {
+  margin: 0 0 0.5rem;
+  padding-left: 1.75rem;
 }
 
 /* GOV.UK table */

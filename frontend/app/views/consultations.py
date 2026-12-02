@@ -1,5 +1,6 @@
 import math
 from html import escape
+from typing import Any
 
 import psycopg
 import streamlit as st
@@ -8,6 +9,9 @@ from components.auth import USERNAME_KEY, is_admin
 from utilities.consultation_queries import (
     CONSULTATION_TABLE_COLUMNS,
     NUMBER_OF_REVIEWS_COLUMN,
+    PROCESSING_COLUMN,
+    PROCESSING_STAGES,
+    PROPOSAL_COLUMN,
     REVIEW_STATUS_COLUMN,
     SELECTED_CONSULTATION_KEY,
     get_consultation_ids,
@@ -18,14 +22,63 @@ from utilities.consultation_queries import (
 PAGE_SIZE = 6
 # Survives visits to the detail page, so "Back" returns to the same page of the table
 PAGE_NUMBER_KEY = "consultations_page_number"
-# Relative widths for the six data columns plus the Action column
-COLUMN_WIDTHS = [1.3, 2.4, 1.6, 1, 2, 1.3, 0.8]
+# Relative widths for the seven data columns plus the Action column
+COLUMN_WIDTHS = [1.3, 1.4, 1, 3.1, 1.1, 1.5, 0.9, 0.7]
+# Longer proposals start clamped to three lines with Show more, so rows stay a similar height
+PROPOSAL_CLAMP_LENGTH = 150
+# Longer error messages are cut in the hover text so it stays a readable size
+PROCESSING_MESSAGE_LENGTH = 300
+PROCESSING_KEY = (
+    '<div class="govuk-flow-key"><p class="govuk-hint">Processing shows how far each consultation got through '
+    "the 4 stages: case intake, document screening, spatial screening and decision. Hover over a stage to see "
+    "its name, or over a failed stage to see the error.</p><ul>"
+    '<li><span class="govuk-flow__step govuk-flow__step--completed" aria-hidden="true"></span>Completed</li>'
+    '<li><span class="govuk-flow__step govuk-flow__step--failed" aria-hidden="true"></span>Failed</li>'
+    '<li><span class="govuk-flow__step govuk-flow__step--not-reached" aria-hidden="true"></span>Not reached</li>'
+    "</ul></div>"
+)
 ALL_CONSULTATIONS = "All consultations"
 
 
 # Button callback: runs before the rerun, so the new page renders straight away
 def _go_to_page(page_number: int) -> None:
     st.session_state[PAGE_NUMBER_KEY] = page_number
+
+
+def _proposal_cell(proposal: str) -> str:
+    cell = f'<p class="govuk-table-cell">{escape(proposal)}</p>'
+    if len(proposal) <= PROPOSAL_CLAMP_LENGTH:
+        return cell
+    # CSS lifts the three-line clamp while the details element is open, so expanding needs no rerun
+    return (
+        f'<div class="govuk-proposal">{cell}<details><summary>'
+        '<span class="govuk-proposal__more">Show more</span><span class="govuk-proposal__less">Show less</span>'
+        "</summary></details></div>"
+    )
+
+
+def _processing_cell(processing: dict[str, Any]) -> str:
+    message = processing["message"]
+    if len(message) > PROCESSING_MESSAGE_LENGTH:
+        message = message[:PROCESSING_MESSAGE_LENGTH].rstrip() + "…"
+    steps, summary = [], []
+    for label, state in zip(PROCESSING_STAGES.values(), processing["states"]):
+        hover_text = f"{label}: {state}"
+        summary.append(hover_text)
+        if state == "failed" and message:
+            hover_text += f"\n{message}"
+        steps.append(
+            f'<li class="govuk-flow__step govuk-flow__step--{state.replace(" ", "-")}">'
+            f'<span class="govuk-info__text">{escape(hover_text)}</span></li>'
+        )
+    if message:
+        summary.append(f"Error: {message}")
+    # Focusable only when there is an error, so keyboard users can open the failed stage's hover text
+    focusable = ' tabindex="0"' if message else ""
+    return (
+        f'<ol class="govuk-flow" role="img" aria-label="{escape(". ".join(summary), quote=True)}"{focusable}>'
+        f'{"".join(steps)}</ol><p class="govuk-flow__status">{escape(processing["status"])}</p>'
+    )
 
 
 st.html(
@@ -78,13 +131,19 @@ with st.container(key="consultations_table"):
         columns = st.columns(COLUMN_WIDTHS, vertical_alignment="center")
         for column, heading in zip(columns, table_columns):
             # Values are escaped because they come from model output in run.json
-            column.html(f'<p class="govuk-table-cell">{escape(str(row[heading]))}</p>')
+            if heading == PROPOSAL_COLUMN:
+                column.html(_proposal_cell(row[heading]))
+            elif heading == PROCESSING_COLUMN:
+                column.html(_processing_cell(row[heading]))
+            else:
+                column.html(f'<p class="govuk-table-cell">{escape(str(row[heading]))}</p>')
         consultation_id = row["Consultation ID"]
         # A real hyperlink would reload the app and sign the user out, so navigate within the session
         if columns[-1].button("Review", key=f"govuk_link_review_{consultation_id}", type="tertiary"):
             st.session_state[SELECTED_CONSULTATION_KEY] = consultation_id
             st.switch_page("views/consultation.py", query_params={"consultation_id": consultation_id})
 
+st.html(PROCESSING_KEY)
 # Reviews of earlier jobs are kept but not counted here, so a re-import resets a consultation's count and status
 if is_admin():
     st.html(

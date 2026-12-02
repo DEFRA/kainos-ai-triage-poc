@@ -8,6 +8,7 @@ import pandas as pd
 import psycopg
 import streamlit as st
 from botocore.exceptions import BotoCoreError, ClientError
+from folium.plugins import Draw
 from shapely.geometry import Point, Polygon
 from streamlit_folium import st_folium
 
@@ -34,8 +35,16 @@ MOCK_SITE_COLOUR = "#d4351c"
 SPATIAL_SCREENING_INTRO = (
     "This stage shows where the site data has been used to screen the site using the IRZ tool. This shows "
     "whether the site has potential to have an impact on a site of special scientific interest (SSSI). It also "
-    "checks if the site may impact any National Landscape IRZs or could cause the loss of over 20ha of "
+    "checks if the site may impact any Protected Landscape IRZs or could cause the loss of over 20ha of "
     "agricultural land."
+)
+# Explains the Priority column of both documents tables
+PRIORITY_KEY = (
+    '<div class="govuk-priority-key"><p><strong>What each priority means</strong></p><ul>'
+    "<li><strong>Must</strong>: likely relevant to understanding the proposal, site, assessments, impacts</li>"
+    "<li><strong>Maybe</strong>: potentially relevant</li>"
+    "<li><strong>Skip</strong>: public comments, neighbour letters, photographs, or other consultee responses</li>"
+    "</ul></div>"
 )
 
 
@@ -50,7 +59,8 @@ def _info(text: str) -> str:
 
 def _summary_list(rows: list[dict[str, str]]) -> str:
     return '<dl class="govuk-summary-list govuk-summary-list--case">' + "".join(
-        f'<div class="govuk-summary-list__row"><dt>{escape(row["label"])} {_info("Source: " + row["source"])}</dt>'
+        f'<div class="govuk-summary-list__row"><dt>{escape(row["label"])} '
+        f'{_info("Source: " + row["source"] + "\nConfidence: " + row["confidence"])}</dt>'
         f'<dd>{escape(row["value"])}</dd></div>'
         for row in rows
     ) + "</dl>"
@@ -90,12 +100,16 @@ def _documents_table(documents: list[dict[str, Any]]) -> None:
             "Document": document["name"],
             "Type": document["type"],
             "Description": document["description"],
+            "Priority": document["priority"],
+            "Status": document["status"],
             # Empty for documents that weren't retrieved, so they have no View document link
             "View": url,
         })
     st.dataframe(
         pd.DataFrame(rows),
         hide_index=True,
+        # Missing values, e.g. no View link, show as N/A rather than Streamlit's "None"
+        placeholder=PLACEHOLDER,
         # LinkColumn links open in a new tab, and S3 links don't affect the Streamlit session
         column_config={"View": st.column_config.LinkColumn("View", display_text="View document")},
     )
@@ -124,8 +138,16 @@ def _mock_historical_sites(polygon: list[list[float]], consultation_id: str) -> 
 
 def _site_map(polygon: list[list[float]], consultation_id: str) -> None:
     site_map = folium.Map(tiles="OpenStreetMap", control_scale=True)
+    # The Draw plugin's edit and delete buttons only work on layers in this group
+    editable_layers = folium.FeatureGroup(control=False).add_to(site_map)
     folium.Polygon(
         polygon, color="#f47738", weight=3, fill=True, fill_color="#ffdd00", fill_opacity=0.5, tooltip="Site boundary"
+    ).add_to(editable_layers)
+    # Edits stay in the browser: with returned_objects=[] below, nothing is sent back to the app
+    Draw(
+        feature_group=editable_layers,
+        draw_options={"polyline": False, "rectangle": False, "circle": False, "marker": False, "circlemarker": False},
+        show_geometry_on_click=False,
     ).add_to(site_map)
     mock_sites = _mock_historical_sites(polygon, consultation_id)
     for point in mock_sites:
@@ -143,6 +165,8 @@ def _site_map(polygon: list[list[float]], consultation_id: str) -> None:
     st.html(
         '<p class="govuk-map-key"><span class="govuk-map-key__dot" aria-hidden="true"></span>'
         "Red dots are mock historical sites, shown for illustration only. They are not real data.</p>"
+        '<p class="govuk-hint">You can change the site boundary with the edit buttons on the map. '
+        "Your changes are not saved and do not change the screening outcome.</p>"
     )
 
 
@@ -153,7 +177,7 @@ def _irz_table(rows: list[dict[str, str]]) -> str:
         for row in rows
     )
     return (
-        '<table class="govuk-table"><thead><tr><th>IRZ consultation type</th><th>IRZ text</th></tr></thead>'
+        '<table class="govuk-table"><thead><tr><th>IRZ consultation (development) type</th><th>IRZ text</th></tr></thead>'
         f'<tbody>{body}</tbody></table>'
     )
 
@@ -210,20 +234,28 @@ st.html(
     "information to judge whether Natural England input may be needed.</p>"
 )
 
-# Case details: values from run.json, with each (i) showing the evidence source
+# Case details: values from run.json, with each (i) showing the evidence source and confidence
 st.html('<h2 class="govuk-heading-l">Case details</h2>')
 details_by_label = {row["label"]: row for row in detail["case_details"]}
 left_column, right_column = st.columns(2, gap="large")
 left_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_LEFT]))
 right_column.html(_summary_list([details_by_label[label] for label in CASE_DETAILS_RIGHT]))
 
-# Documents retrieved from the LPA's website: the "must" priority documents listed on the LPA website
-st.html('<h2 class="govuk-heading-l">Documents retrieved from the LPA\'s website</h2>')
-if detail["documents"]:
-    _documents_table(detail["documents"])
+# Documents retrieved from the LPA's website: Must documents, then Maybe and Skip ones in a dropdown
+st.html(
+    '<h2 class="govuk-heading-l">Documents retrieved from the LPA\'s website</h2>'
+    '<h3 class="govuk-heading-m">Relevant documents</h3>'
+)
+if detail["relevant_documents"]:
+    _documents_table(detail["relevant_documents"])
 else:
-    st.html(f'<p class="govuk-body">{PLACEHOLDER}</p>')
-st.html(_source_line(detail["lpa_website"]))
+    st.html('<p class="govuk-body">No relevant documents found</p>')
+with st.expander("Other documents"):
+    if detail["other_documents"]:
+        _documents_table(detail["other_documents"])
+    else:
+        st.html('<p class="govuk-body">No other documents found</p>')
+st.html(PRIORITY_KEY + _source_line(detail["lpa_website"]))
 
 # Spatial screening: site polygon on a map, then the IRZ consultation types that apply to the site
 st.html(
