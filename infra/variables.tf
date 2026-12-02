@@ -1,14 +1,14 @@
 variable "owner" {
-  description = "Approved owner value for AWS resource tags; null until agreed."
+  description = "Owner tag value confirmed by platform team (Amrik, 2 Dec 2026)."
   type        = string
-  default     = null
+  default     = "SHS"
   nullable    = true
 }
 
 variable "cost_centre" {
-  description = "Approved cost centre value for AWS resource tags; null until agreed."
+  description = "Approved cost centre value for AWS resource tags; confirmed as DIP (Amrik, 2 Dec 2026)."
   type        = string
-  default     = null
+  default     = "DIP"
   nullable    = true
 }
 
