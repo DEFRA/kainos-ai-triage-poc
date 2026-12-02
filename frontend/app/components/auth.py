@@ -1,9 +1,49 @@
 import hashlib
 import hmac
 import os
+from typing import Optional
+
 import psycopg
 import streamlit as st
-from utilities.rds_utils import create_db_connection
+
+from components.gds_service_toolkit_ui import SERVICE_NAME
+from utilities.rds_utils import connect_to_database, fetch_rows
+
+# Session state keys set at sign-in; clearing session state signs the user out
+AUTHENTICATED_KEY = "authenticated"
+USERNAME_KEY = "username"
+ROLE_KEY = "role"
+# authentication.role that can see the Dashboard and the number of reviews per consultation
+ADMIN_ROLE = "admin"
+
+ABOUT_PROTOTYPE_HTML = """
+<div class="login-about">
+  <h1>About this prototype</h1>
+  <div class="login-notice">This prototype is for testing only</div>
+  <p>This is a prototype to test whether automation and AI can assist with the Natural England hub triage
+  process for planning consultations.</p>
+  <p>It aims to make it quicker and easier to identify which consultations are unnecessary, and remove some
+  of the manual steps involved in this process such as copying and pasting data between systems.</p>
+  <p>This is a quick test to explore a concept, to help make a decision about whether we should invest more
+  in this area. It is not an AI Assistant that we will ask you to use in your daily work, or which will be
+  implemented as it looks today.</p>
+  <h2>What the AI Assistant currently does</h2>
+  <ul>
+    <li>pulls in the consultation</li>
+    <li>extracts data from the email, attached documents, and documents hosted on the LPA website</li>
+    <li>integrates with the IRZ tool to plot the site and see if it hits any IRZ triggers</li>
+    <li>recommends whether the consultation is necessary or unnecessary</li>
+    <li>allows you to review the AI Assistant’s recommendation and judge if it was correct</li>
+  </ul>
+  <h2>What the AI Assistant does not do</h2>
+  <ul>
+    <li>integrate with Casework Tracker or NE Maps</li>
+    <li>show the case history</li>
+    <li>recommend what should happen to each consultation, for example sending it to an area team</li>
+  </ul>
+  <p>These areas will be explored in future if we go ahead with the concept.</p>
+</div>
+"""
 
 
 def _password_digest(password: str, salt: bytes) -> bytes:
@@ -33,46 +73,56 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def authenticate_user(username: str, password: str) -> bool:
-    """Look up a user in RDS and verify their password without committing."""
-    with create_db_connection(
-        host=os.environ["DB_HOST"],
-        dbname=os.environ["DB_NAME"],
-        user=os.environ["DB_USER"],
-        password=os.environ["DB_PASSWORD"],
-        port=int(os.environ.get("DB_PORT", "5432")),
-    ) as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT password FROM authentication WHERE username = %s", (username,))
-            row = cursor.fetchone()
+    """Look up a user in the authentication table and verify their password without committing."""
+    with connect_to_database() as connection:
+        rows = fetch_rows(connection, "SELECT password FROM authentication WHERE username = %s", (username,))
+    row = rows[0] if rows else None
 
     stored_hash = row["password"] if row else f"scrypt${'00' * 16}${'00' * 32}"
     return verify_password(password, stored_hash) and row is not None
 
 
+def get_user_role(username: str) -> Optional[str]:
+    """The user's authentication.role ('admin' or 'user'), or None if the user doesn't exist."""
+    with connect_to_database() as connection:
+        rows = fetch_rows(connection, "SELECT role FROM authentication WHERE username = %s", (username,))
+    return rows[0]["role"] if rows else None
+
+
+def is_admin() -> bool:
+    """Whether the signed-in user has the admin role."""
+    return st.session_state.get(ROLE_KEY) == ADMIN_ROLE
+
+
 def require_login() -> None:
-    if st.session_state.get("authenticated"):
-        with st.sidebar:
-            st.write(f"Signed in as {st.session_state['username']}")
-            if st.button("Sign out"):
-                st.session_state.clear()
-                st.rerun()
+    # Signed-in users see the app; the router applies the styles and renders sign-out in the service navigation
+    if st.session_state.get(AUTHENTICATED_KEY):
         return
 
-    st.title("Sign in")
-    with st.form("login", clear_on_submit=True):
-        username = st.text_input("Username")
-        password = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Sign in", type="primary")
+    st.html(f'<div class="login-header">{SERVICE_NAME}</div>')
+    about_column, sign_in_column = st.columns([3, 2], gap="large")
 
-    if submitted:
-        try:
-            authenticated = authenticate_user(username, password)
-        except (KeyError, ValueError, psycopg.Error):
-            st.error("Sign-in is temporarily unavailable. Please contact an administrator.")
-            st.stop()
-        if authenticated:
-            st.session_state["authenticated"] = True
-            st.session_state["username"] = username
-            st.rerun()
-        st.error("Incorrect username or password.")
+    with about_column:
+        st.html(ABOUT_PROTOTYPE_HTML)
+
+    with sign_in_column, st.container(key="login_panel"):
+        st.html('<h1 class="login-heading">Sign in</h1><p>Sign in to review consultations.</p>')
+        with st.form("login", clear_on_submit=True, border=False):
+            username = st.text_input("Username")
+            password = st.text_input("Password", type="password")
+            submitted = st.form_submit_button("Sign in", type="primary")
+
+        if submitted:
+            try:
+                authenticated = authenticate_user(username, password)
+                role = get_user_role(username) if authenticated else None
+            except (KeyError, ValueError, psycopg.Error):
+                st.error("Sign-in is unavailable. Try again, or contact an administrator if it keeps happening.")
+                st.stop()
+            if authenticated:
+                st.session_state[AUTHENTICATED_KEY] = True
+                st.session_state[USERNAME_KEY] = username
+                st.session_state[ROLE_KEY] = role
+                st.rerun()
+            st.error("Incorrect username or password.")
     st.stop()

@@ -1,36 +1,40 @@
-@import url("https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;700&display=swap");
+/* GOV.UK styling for the Streamlit app */
+/* Many rules rely on Streamlit internals (data-testid attributes, st-key-* classes); recheck them after upgrading Streamlit */
 
 header[data-testid="stHeader"],
 div[data-testid="stToolbar"],
 #MainMenu,
 footer {
-display: none !important;
+  display: none !important;
 }
 
+/* GOV.UK colour palette */
 :root {
   --gds-text: #0b0c0c;
-  --gds-background: #ffffff;
+  --gds-secondary-text: #505a5f;
+  --gds-white: #ffffff;
   --gds-muted: #f3f2f1;
-  --gds-border: #505a5f;
+  --gds-border: #b1b4b6;
   --gds-link: #1d70b8;
   --gds-link-hover: #003078;
   --gds-focus: #ffdd00;
   --gds-success: #00703c;
+  --gds-success-dark: #005a30;
+  --gds-success-tint: #cce2d8;
   --gds-error: #d4351c;
+  --gds-error-dark: #942514;
+  --gds-error-tint: #f4cdc6;
   --gds-warning: #f47738;
   --gds-info: #1d70b8;
 }
 
+/* GOV.UK uses Arial outside gov.uk domains; GDS Transport is reserved for gov.uk */
 html,
 body,
 [class*="stApp"] {
-  font-family: "Public Sans", "Segoe UI", Arial, Helvetica, sans-serif;
+  font-family: arial, sans-serif;
   color: var(--gds-text);
-  background: var(--gds-muted);
-}
-
-.stApp {
-  background: linear-gradient(180deg, #ffffff 0 6.5rem, #f3f2f1 6.5rem 100%);
+  background: var(--gds-white);
 }
 
 main .block-container {
@@ -46,7 +50,7 @@ h4,
 h5,
 h6 {
   color: var(--gds-text);
-  font-family: "Public Sans", "Segoe UI", Arial, Helvetica, sans-serif;
+  font-family: arial, sans-serif;
   letter-spacing: 0;
 }
 
@@ -90,77 +94,23 @@ a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
-select:focus-visible,
 [role="button"]:focus-visible,
 [role="combobox"]:focus-visible,
-[role="slider"]:focus-visible,
 [tabindex]:focus-visible {
   outline: 3px solid var(--gds-focus) !important;
   outline-offset: 0;
   box-shadow: inset 0 0 0 2px var(--gds-text) !important;
 }
 
-hr,
-.stDivider {
-  border-color: #b1b4b6 !important;
-}
-
-.govuk-phase-banner {
-  border-bottom: 1px solid #b1b4b6;
-  margin: 0 0 1.25rem;
-  padding-bottom: 0.7rem;
-  font-size: 0.95rem;
-}
-
-.govuk-tag {
-  display: inline-block;
-  background: #1d70b8;
-  color: #ffffff;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 0.7rem;
-  line-height: 1;
-  font-weight: 700;
-  padding: 0.35rem 0.45rem;
-  margin-right: 0.55rem;
-}
-
-.govuk-caption-xl {
-  color: #505a5f;
-  display: block;
-  font-size: 1.2rem;
-  margin-bottom: 0.2rem;
-}
-
 .govuk-hint {
-  color: #505a5f;
+  color: var(--gds-secondary-text);
   margin-top: 0.3rem;
   font-size: 0.95rem;
 }
 
-.govuk-inset-text {
-  border-left: 0.65rem solid #b1b4b6;
-  padding: 0.85rem 1rem;
-  margin: 1rem 0;
-  background: #ffffff;
-}
-
-.govuk-section-break {
-  border: 0;
-  border-bottom: 1px solid #b1b4b6;
-  margin: 2rem 0;
-}
-
 div[data-testid="stTextInput"] input,
-div[data-testid="stTextArea"] textarea,
-div[data-testid="stNumberInput"] input,
-div[data-testid="stDateInput"] input,
-div[data-testid="stTimeInput"] input,
-div[data-testid="stTextInputRootElement"] input,
-div[data-baseweb="input"] input,
-div[data-baseweb="textarea"] textarea,
-div[data-baseweb="select"] [role="combobox"] {
-  background: #ffffff !important;
+div[data-testid="stTextArea"] textarea {
+  background: var(--gds-white) !important;
   border: 2px solid var(--gds-text) !important;
   border-radius: 0 !important;
   color: var(--gds-text) !important;
@@ -174,84 +124,43 @@ div[data-testid="stTextArea"] textarea {
 
 input::placeholder,
 textarea::placeholder {
-  color: #6f777b !important;
+  color: var(--gds-secondary-text) !important;
 }
 
-.stSelectbox > div[data-baseweb="select"] > div,
-.stMultiSelect > div[data-baseweb="select"] > div {
-  border: 2px solid var(--gds-text) !important;
-  border-radius: 0 !important;
-  min-height: 2.65rem;
-  background: #ffffff !important;
+/* Selectboxes, which are react-aria comboboxes in Streamlit 1.67 */
+.stSelectbox .react-aria-ComboBox > div {
+  background: var(--gds-white);
+  border: 2px solid var(--gds-text);
+  border-radius: 0;
+}
+
+/* GOV.UK focus on the whole field rather than Streamlit's red border plus a ring on the inner input */
+.stSelectbox .react-aria-ComboBox > div:focus-within {
+  border-color: var(--gds-text);
+  outline: 3px solid var(--gds-focus);
+  box-shadow: inset 0 0 0 2px var(--gds-text);
+}
+
+.stSelectbox .react-aria-ComboBox input {
+  font-size: 1.1rem;
+}
+
+.stSelectbox .react-aria-ComboBox input:focus-visible {
+  outline: none !important;
   box-shadow: none !important;
 }
 
-ul[role="listbox"] {
-  border: 2px solid var(--gds-text) !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-}
-
-ul[role="listbox"] li {
-  min-height: 2.25rem;
-}
-
-.stMultiSelect span[data-baseweb="tag"] {
-  border-radius: 0 !important;
-  border: 1px solid #1d70b8 !important;
-  background: #e8f1fa !important;
-}
-
-.stSlider [role="slider"] {
-  border: 2px solid var(--gds-text) !important;
-  background: #ffffff !important;
-}
-
-.stSlider [data-baseweb="slider"] > div:nth-child(1),
-.stSlider [data-baseweb="slider"] > div:nth-child(2) {
-  background: #b1b4b6 !important;
-}
-
-.stSlider [data-baseweb="slider"] > div:nth-child(3) {
-  background: var(--gds-link) !important;
-}
-
-.stCheckbox label,
-.stRadio label,
-.stToggle label {
+.stRadio label {
   font-weight: 600;
 }
 
-div[data-baseweb="checkbox"] > div,
-div[data-baseweb="radio"] > div {
-  border: 2px solid var(--gds-text) !important;
-  box-shadow: none !important;
-}
-
-.stCheckbox label:has(input[type="checkbox"]:not([role="switch"])) > div:first-of-type {
-  background: #ffffff !important;
-  border: 2px solid #0b0c0c !important;
-  border-radius: 0 !important;
-}
-
-.stCheckbox label:has(input[type="checkbox"]:not([role="switch"])) > div:first-of-type svg {
-  stroke: #0b0c0c !important;
-}
-
-.stCheckbox label[data-focus-visible]:has(input[type="checkbox"]:not([role="switch"])) > div:first-of-type {
-  outline: 3px solid #ffdd00;
-  outline-offset: 0;
-}
-
 .stButton > button,
-.stDownloadButton > button,
-.stForm [data-testid="baseButton-secondary"],
 button[kind="primaryFormSubmit"],
 button[kind="secondary"],
 button[kind="tertiary"] {
   border-radius: 0 !important;
   border: 2px solid var(--gds-text) !important;
-  background: #ffffff !important;
+  background: var(--gds-white) !important;
   color: var(--gds-text) !important;
   font-weight: 700 !important;
   min-height: 2.75rem;
@@ -262,9 +171,9 @@ button[kind="tertiary"] {
 .stButton > button[kind="primary"],
 button[kind="primary"],
 button[kind="primaryFormSubmit"] {
-  border: 2px solid #005a30 !important;
+  border: 2px solid var(--gds-success-dark) !important;
   background: var(--gds-success) !important;
-  color: #ffffff !important;
+  color: var(--gds-white) !important;
 }
 
 .stButton > button[kind="primary"] p,
@@ -273,159 +182,683 @@ button[kind="primary"] p,
 button[kind="primary"] span,
 button[kind="primaryFormSubmit"] p,
 button[kind="primaryFormSubmit"] span {
-  color: #ffffff !important;
+  color: var(--gds-white) !important;
 }
 
 .stButton > button:hover,
-.stDownloadButton > button:hover,
 button[kind="secondary"]:hover,
 button[kind="tertiary"]:hover {
-  background: #f3f2f1 !important;
+  background: var(--gds-muted) !important;
 }
 
 .stButton > button[kind="primary"]:hover,
 button[kind="primary"]:hover,
 button[kind="primaryFormSubmit"]:hover {
-  background: #005a30 !important;
+  background: var(--gds-success-dark) !important;
 }
 
 .stButton > button:active,
-.stDownloadButton > button:active,
 button[kind]:active {
   transform: translateY(1px);
   box-shadow: 0 1px 0 var(--gds-text) !important;
 }
 
-section[data-testid="stFileUploaderDropzone"] {
-  background: #ffffff;
-  border: 2px dashed var(--gds-border) !important;
-  border-radius: 0 !important;
-  padding: 1rem;
-}
-
-section[data-testid="stFileUploaderDropzone"]
-  [data-testid="stFileUploaderDropzoneInstructions"] span {
-  color: #505a5f !important;
-}
-
-section[data-testid="stFileUploaderDropzone"]:hover {
-  border-color: var(--gds-link) !important;
-  background: #f8fbff;
-}
-
 div[data-testid="stAlert"] {
   border-left: 0.65rem solid var(--gds-info) !important;
   border-radius: 0 !important;
-  border-top: 1px solid #d8d8d8;
-  border-right: 1px solid #d8d8d8;
-  border-bottom: 1px solid #d8d8d8;
+  border-top: 1px solid var(--gds-border);
+  border-right: 1px solid var(--gds-border);
+  border-bottom: 1px solid var(--gds-border);
   box-shadow: none !important;
 }
 
-div[data-testid="stAlert"][kind="success"] {
+/* The alert type is only on an inner element, e.g. data-testid="stAlertContentError" */
+div[data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) {
   border-left-color: var(--gds-success) !important;
 }
 
-div[data-testid="stAlert"][kind="warning"] {
+div[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) {
   border-left-color: var(--gds-warning) !important;
 }
 
-div[data-testid="stAlert"][kind="error"] {
+div[data-testid="stAlert"]:has([data-testid="stAlertContentError"]) {
   border-left-color: var(--gds-error) !important;
 }
 
-div[data-testid="stDataFrame"] div[role="grid"],
-div[data-testid="stTable"] table {
-  border: 1px solid #b1b4b6 !important;
-  border-radius: 0 !important;
-}
-
-div[data-testid="stDataFrame"] [role="columnheader"],
-div[data-testid="stTable"] th {
-  background: #f3f2f1 !important;
-  color: var(--gds-text) !important;
-  font-weight: 700 !important;
-  border-bottom: 2px solid #505a5f !important;
-}
-
-div[data-testid="stDataFrame"] [role="gridcell"],
-div[data-testid="stTable"] td {
-  border-top: 1px solid #d8d8d8 !important;
-}
-
-div[data-testid="stMetric"] {
-  border: 1px solid #b1b4b6;
-  border-radius: 0;
-  background: #ffffff;
-  padding: 0.9rem;
-}
-
-button[data-baseweb="tab"] {
-  border-radius: 0 !important;
-  border: 0 !important;
-  border-bottom: 3px solid transparent !important;
-  color: var(--gds-text) !important;
-  font-weight: 700 !important;
-  padding-left: 0;
-  padding-right: 1.25rem;
-}
-
-button[data-baseweb="tab"][aria-selected="true"] {
-  border-bottom-color: var(--gds-link) !important;
-  color: var(--gds-link) !important;
-}
-
 div[data-testid="stExpander"] {
-  border: 1px solid #b1b4b6;
+  border: 1px solid var(--gds-border);
   border-radius: 0 !important;
-  background: #ffffff;
+  background: var(--gds-white);
 }
 
 div[data-testid="stExpander"] summary {
   font-weight: 700;
 }
 
-div[data-testid="stJson"],
-div[data-testid="stJson"] div {
-  background-color: #ffffff !important;
+/* Sign-in page, scoped to pages rendering the login header */
+.stApp:has(.login-header) main .block-container {
+  padding-top: 0;
 }
 
-div[data-testid="stJson"] span {
-  color: #0b0c0c !important;
+.login-header,
+.service-header {
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+  background: var(--gds-text);
+  border-bottom: 0.6rem solid var(--gds-link);
+  color: var(--gds-white);
+  font-size: 1.9rem;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 0.6rem max(1rem, calc(50vw - 50% + 0.25rem));
+  margin-bottom: 1rem;
 }
 
-pre,
-code {
-  font-family: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace !important;
+.login-about h1,
+.login-heading {
+  font-size: 2.6rem;
+  font-weight: 700;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
 }
 
-pre {
-  border: 1px solid #b1b4b6;
-  border-radius: 0 !important;
+.login-about h2 {
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin: 1.25rem 0 0.5rem;
+  padding: 0;
 }
 
-section[data-testid="stSidebar"] {
-  background: #ffffff !important;
-  border-right: 1px solid #d8d8d8;
+.login-about p,
+.login-about li,
+.st-key-login_panel p {
+  font-size: 1.1rem;
+  line-height: 1.4;
+  margin: 0 0 0.6rem;
 }
 
-section[data-testid="stSidebar"] .block-container {
-  padding-top: 1.5rem;
+.login-about ul {
+  margin: 0 0 1rem;
+  padding-left: 1.75rem;
 }
 
-div[data-testid="stChatMessage"] {
-  border: 1px solid #d8d8d8;
-  border-radius: 0 !important;
-  background: #ffffff;
+.login-about li {
+  margin-bottom: 0.15rem;
 }
 
-div[data-testid="stChatInput"] textarea {
-  border-radius: 0 !important;
+.login-notice {
+  background: var(--gds-muted);
+  font-size: 1.2rem;
+  font-weight: 700;
+  padding: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
+div[data-testid="stColumn"]:has(.st-key-login_panel) {
+  border-left: 2px solid var(--gds-border);
+  padding-left: 1.5rem;
+}
+
+.st-key-login_panel [data-testid="stWidgetLabel"] p {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.st-key-login_panel div[data-testid="stTextInputRootElement"] {
   border: 2px solid var(--gds-text) !important;
+  border-radius: 0 !important;
+  background: var(--gds-white) !important;
 }
 
-div[data-testid="stProgressBar"] > div > div {
-  background: var(--gds-success) !important;
+.st-key-login_panel div[data-testid="stTextInputRootElement"] > div,
+.st-key-login_panel div[data-testid="stTextInputRootElement"] button {
+  background: var(--gds-white) !important;
+}
+
+.st-key-login_panel div[data-testid="stTextInputRootElement"] input {
+  border: 0 !important;
+}
+
+.st-key-login_panel div[data-testid="stTextInput"] {
+  max-width: 22rem;
+  margin-bottom: 0.75rem;
+}
+
+.st-key-login_panel [data-testid="InputInstructions"] {
+  display: none;
+}
+
+.st-key-login_panel button[kind="primaryFormSubmit"] {
+  min-width: 9rem;
+}
+
+.st-key-login_panel button[kind="primaryFormSubmit"] p {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+/* Signed-in pages, scoped to pages rendering the service header */
+.stApp:has(.service-header) main .block-container {
+  padding-top: 0;
+}
+
+.service-header {
+  margin-bottom: 0;
+}
+
+/* Service navigation tabs (GOV.UK service navigation) */
+div[data-testid="stHorizontalBlock"]:has(.st-key-service_navigation) {
+  border-bottom: 1px solid var(--gds-border);
+}
+
+.st-key-service_navigation {
+  gap: 1.75rem;
+}
+
+.st-key-service_navigation [data-testid="stPageLink-NavLink"] {
+  padding: 0.75rem 0.1rem 0.55rem;
+  border-radius: 0;
+  border-bottom: 5px solid transparent;
+  background: transparent !important;
+}
+
+.st-key-service_navigation [data-testid="stPageLink-NavLink"] p {
+  color: var(--gds-link);
+  font-size: 1.2rem;
+}
+
+[class*="st-key-service_nav_active"] [data-testid="stPageLink-NavLink"] {
+  border-bottom-color: var(--gds-link);
+}
+
+[class*="st-key-service_nav_active"] [data-testid="stPageLink-NavLink"] p {
+  color: var(--gds-text);
+  font-weight: 700;
+}
+
+.st-key-service_account {
+  align-items: center;
+  gap: 1rem;
+  padding-bottom: 0.6rem;
+}
+
+.service-account-name {
+  color: var(--gds-secondary-text);
+  font-size: 1rem;
+  margin: 0;
+}
+
+/* Buttons that look and behave like GOV.UK links, for navigation within the session */
+[class*="st-key-govuk_link_"] button {
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  font-weight: 400 !important;
+}
+
+[class*="st-key-govuk_link_"] button:hover,
+[class*="st-key-govuk_link_"] button:active {
+  background: none !important;
+  box-shadow: none !important;
+  transform: none;
+}
+
+[class*="st-key-govuk_link_"] button p {
+  color: var(--gds-link) !important;
+  font-size: 1.15rem;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.15em;
+}
+
+[class*="st-key-govuk_link_"] button:hover p {
+  color: var(--gds-link-hover) !important;
+  text-decoration-thickness: 3px;
+}
+
+/* Page typography */
+.govuk-heading-xl {
+  font-size: 2.8rem;
+  font-weight: 700;
+  line-height: 1.1;
+  margin: 1.75rem 0 0.5rem;
+  padding: 0;
+}
+
+.govuk-body-lead {
+  font-size: 1.25rem;
+  margin: 0 0 1.25rem;
+}
+
+.govuk-body {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+/* Consultations table built from rows of columns, so each row can hold a link-style button */
+.st-key-consultations_table {
+  gap: 0;
+}
+
+.st-key-consultations_table [data-testid="stHorizontalBlock"] {
+  border-bottom: 1px solid var(--gds-border);
+  padding: 0.5rem 0.75rem;
+}
+
+.st-key-consultations_table_header [data-testid="stHorizontalBlock"] {
+  background: var(--gds-muted);
+  border-bottom: 0;
+}
+
+.govuk-table-header {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.2;
+  margin: 0;
+}
+
+.govuk-table-cell {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+/* Long proposals show three lines until Show more opens the details element */
+.govuk-proposal:not(:has(details[open])) .govuk-table-cell {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.govuk-proposal summary {
+  display: inline-block;
+  margin-top: 0.25rem;
+  font-size: 1.1rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.govuk-proposal summary::-webkit-details-marker {
+  display: none;
+}
+
+.govuk-proposal summary span {
+  color: var(--gds-link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.govuk-proposal summary:hover span {
+  color: var(--gds-link-hover);
+  text-decoration-thickness: 3px;
+}
+
+.govuk-proposal summary:focus-visible {
+  outline: 3px solid var(--gds-focus);
+}
+
+.govuk-proposal details[open] .govuk-proposal__more,
+.govuk-proposal details:not([open]) .govuk-proposal__less {
+  display: none;
+}
+
+/* Processing column: the four stages as circles on a line, each with hover text */
+.govuk-flow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  /* Overrides the left padding Streamlit gives lists */
+  padding: 0 !important;
+  list-style: none;
+  /* The joining line, hidden behind each circle */
+  background: linear-gradient(var(--gds-border), var(--gds-border)) no-repeat center / 100% 2px;
+}
+
+.govuk-flow__step {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  border: 2px solid var(--gds-secondary-text);
+  border-radius: 50%;
+  background: var(--gds-white);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+}
+
+.govuk-flow__step--completed {
+  border-color: var(--gds-success);
+  background: var(--gds-success);
+  color: var(--gds-white);
+}
+
+.govuk-flow__step--completed::after {
+  content: "\2713";
+}
+
+.govuk-flow__step--failed {
+  border-color: var(--gds-error);
+  background: var(--gds-error);
+  color: var(--gds-white);
+}
+
+.govuk-flow__step--failed::after {
+  content: "!";
+}
+
+.govuk-flow .govuk-info__text {
+  top: 1.5rem;
+  line-height: 1.4;
+}
+
+.govuk-flow__step:hover .govuk-info__text,
+.govuk-flow:focus .govuk-flow__step--failed .govuk-info__text {
+  visibility: visible;
+}
+
+.govuk-flow__status {
+  margin: 0.3rem 0 0;
+  font-size: 0.95rem;
+  line-height: 1.3;
+}
+
+/* Key below the consultations table for the Processing column */
+.govuk-flow-key ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.5rem;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.govuk-flow-key li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+}
+
+.govuk-flow-key .govuk-flow__step {
+  cursor: default;
+}
+
+/* Pagination */
+.st-key-govuk_pagination {
+  gap: 1.25rem;
+}
+
+.govuk-pagination__current {
+  display: inline-block;
+  background: var(--gds-link);
+  color: var(--gds-white) !important;
+  font-size: 1.15rem;
+  font-weight: 700;
+  padding: 0.3rem 0.8rem;
+}
+
+/* Back link (blue, matching the ui_2 design) */
+.st-key-govuk_back_link {
+  margin-top: 1rem;
+}
+
+.st-key-govuk_back_link [data-testid="stPageLink-NavLink"] {
+  padding: 0;
+  background: transparent !important;
+}
+
+.st-key-govuk_back_link [data-testid="stPageLink-NavLink"] p {
+  color: var(--gds-link);
+  font-size: 1rem;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.st-key-govuk_back_link [data-testid="stPageLink-NavLink"]:hover p {
+  color: var(--gds-link-hover);
+  text-decoration-thickness: 3px;
+}
+
+/* Summary list */
+.govuk-summary-list {
+  margin: 0.5rem 0 0;
+  /* Overrides the list indent Streamlit applies inside st.html */
+  padding: 0 !important;
+  max-width: 48rem;
+}
+
+.govuk-summary-list__row {
+  display: grid;
+  grid-template-columns: 16rem 1fr;
+  border-bottom: 1px solid var(--gds-border);
+  padding: 0.6rem 0;
+  font-size: 1.1rem;
+}
+
+.govuk-summary-list__row dt {
+  font-weight: 700;
+  margin: 0;
+  padding: 0;
+}
+
+.govuk-summary-list__row dd {
+  margin: 0;
+}
+
+/* Consultation detail page */
+.govuk-heading-l {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.15;
+  margin: 1.75rem 0 0.5rem;
+  padding: 0;
+}
+
+.govuk-heading-m {
+  font-size: 1.4rem;
+  font-weight: 700;
+  margin: 0.5rem 0 0.5rem;
+  padding: 0;
+}
+
+/* Case details: compact two-column summary lists */
+.govuk-summary-list--case {
+  max-width: none;
+  margin: 0;
+}
+
+.govuk-summary-list--case .govuk-summary-list__row {
+  grid-template-columns: 13rem 1fr;
+  gap: 1rem;
+  padding: 0.45rem 0;
+}
+
+/* (i) icon with a CSS-only tooltip shown on hover or keyboard focus */
+.govuk-info {
+  position: relative;
+  display: inline-block;
+  margin-left: 0.3rem;
+  vertical-align: middle;
+  cursor: help;
+}
+
+.govuk-info__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 2px solid var(--gds-text);
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.govuk-info__text {
+  position: absolute;
+  z-index: 10;
+  top: 1.6rem;
+  left: 0;
+  width: max-content;
+  max-width: 22rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--gds-white);
+  border: 2px solid var(--gds-text);
+  font-size: 0.95rem;
+  font-weight: 400;
+  /* Keeps line breaks, e.g. between Source and Confidence */
+  white-space: pre-line;
+  visibility: hidden;
+}
+
+.govuk-info:hover .govuk-info__text,
+.govuk-info:focus .govuk-info__text {
+  visibility: visible;
+}
+
+.govuk-info:focus {
+  outline: 3px solid var(--gds-focus);
+}
+
+/* Let tooltips overflow the st.html container instead of being clipped */
+div[data-testid="stHtml"] {
+  overflow: visible !important;
+}
+
+/* Black border around the site map; st_folium draws it inside an iframe */
+.st-key-site_map iframe {
+  border: 2px solid var(--gds-text) !important;
+  box-sizing: border-box;
+}
+
+/* Key below the site map for the red mock historical site dots */
+.govuk-map-key {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.1rem;
+  margin: 0.5rem 0 0;
+}
+
+.govuk-map-key__dot {
+  flex-shrink: 0;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  background: var(--gds-error);
+}
+
+/* Priority key below the documents tables */
+.govuk-priority-key p,
+.govuk-priority-key li {
+  font-size: 1.1rem;
+  line-height: 1.4;
+  margin: 0 0 0.2rem;
+}
+
+.govuk-priority-key ul {
+  margin: 0 0 0.5rem;
+  padding-left: 1.75rem;
+}
+
+/* GOV.UK table */
+.govuk-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 1.1rem;
+}
+
+.govuk-table th {
+  background: var(--gds-muted);
+  text-align: left;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 0.5rem 0.75rem;
+}
+
+.govuk-table td {
+  border-bottom: 1px solid var(--gds-border);
+  padding: 0.6rem 0.75rem;
+  vertical-align: top;
+}
+
+.govuk-source {
+  font-size: 1.1rem;
+  margin: 0.25rem 0 0;
+  word-break: break-word;
+}
+
+/* AI Assistant recommendation panel */
+.govuk-judgement-panel {
+  background: var(--gds-muted);
+  padding: 0.75rem 1rem;
+  margin: 0 0 0.75rem;
+}
+
+.govuk-judgement-panel__caption {
+  font-weight: 700;
+  font-size: 1rem;
+  margin: 0;
+}
+
+.govuk-judgement-panel__title {
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin: 0 0 0.4rem;
+}
+
+.govuk-judgement-panel .govuk-body {
+  margin: 0 0 0.25rem;
+}
+
+/* GOV.UK error summary for the review form */
+.govuk-error-summary {
+  border: 5px solid var(--gds-error);
+  padding: 1rem 1.25rem;
+  margin: 0.75rem 0;
+}
+
+.govuk-error-summary h2 {
+  font-size: 1.5rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+
+.govuk-error-summary li {
+  color: var(--gds-error);
+  font-weight: 700;
+}
+
+/* Review form labels */
+[data-testid="stForm"] [data-testid="stWidgetLabel"] p {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+[data-testid="stForm"] [role="radiogroup"] label p,
+[data-testid="stForm"] textarea,
+[data-testid="stForm"] button[kind="primaryFormSubmit"] p {
+  font-size: 1.1rem;
+}
+
+/* Filter by consultation ID labels on the consultations list and the Dashboard */
+.st-key-consultation_filter [data-testid="stWidgetLabel"] p,
+.st-key-review_toolbar [data-testid="stWidgetLabel"] p {
+  font-size: 1.2rem;
+  font-weight: 700;
 }
 
 @media (max-width: 48rem) {
@@ -437,9 +870,5 @@ div[data-testid="stProgressBar"] > div > div {
 
   h1 {
     font-size: clamp(1.8rem, 7vw, 2.3rem);
-  }
-
-  .govuk-phase-banner {
-    font-size: 0.9rem;
   }
 }
