@@ -1,3 +1,5 @@
+"""S3 spatial screening v1 (as at 1d73f70): IRZ codes, local GIS checks and one IRZ answer call with answer_irz_category_v1.md."""
+
 import json
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -28,7 +30,7 @@ from ..tools.utilities import (
 
 
 _ANSWER_IRZ_CATEGORY_PROMPT = (
-	Path(__file__).parent.parent / "prompts" / "answer_irz_category.md"
+	Path(__file__).parent.parent / "prompts" / "answer_irz_category_v1.md"
 )
 _RESULT_NAME = "spatial_screening.json"
 

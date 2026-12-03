@@ -7,8 +7,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from backend.src.spatial_screening.implementations import irz_code_agent
-from backend.src.spatial_screening.implementations.s3_spatial_agent import (
+from backend.src.spatial_screening.implementations.s3_spatial_screening_v2 import (
 	run_s3_spatial_screening,
+)
+from backend.src.spatial_screening.implementations.s3_spatial_screening_v3 import (
+	run_s3_spatial_screening as run_s3_spatial_screening_v3,
 )
 from backend.src.spatial_screening.tools.utilities import (
 	map_internal_irz_codes,
@@ -33,8 +36,9 @@ CONFIG = (
 	"  human_review_confidence_threshold: High\n"
 	"  urban_built_up_coverage_threshold_percent: 50\n"
 )
-S3_MODULE = "backend.src.spatial_screening.implementations.s3_spatial_agent"
+S3_MODULE = "backend.src.spatial_screening.implementations.s3_spatial_screening_v2"
 IRZ_MODULE = "backend.src.spatial_screening.implementations.irz_code_agent"
+S3_V3_MODULE = "backend.src.spatial_screening.implementations.s3_spatial_screening_v3"
 
 
 def model_response(categories):
@@ -241,7 +245,7 @@ class S3SpatialAgentTests(unittest.TestCase):
 		self.assertEqual(kwargs["Body"], json.dumps(invalid_response).encode("utf-8"))
 
 	def test_module_does_not_import_irz_code_agent(self):
-		source_path = Path(irz_code_agent.__file__).with_name("s3_spatial_agent.py")
+		source_path = Path(irz_code_agent.__file__).with_name("s3_spatial_screening_v2.py")
 		tree = ast.parse(source_path.read_text(encoding="utf-8"))
 		imported_modules = [
 			node.module or ""
@@ -250,6 +254,58 @@ class S3SpatialAgentTests(unittest.TestCase):
 		]
 
 		self.assertFalse(any("irz_code_agent" in module for module in imported_modules))
+
+
+class S3SpatialScreeningV3Tests(unittest.TestCase):
+	"""Strategic-solution behaviour of v3; the shared pipeline is covered above."""
+
+	_patch_pipeline = S3SpatialAgentTests._patch_pipeline
+
+	def setUp(self):
+		S3SpatialAgentTests.setUp(self)
+		response = json.loads(self.response)
+		# INTERNAL_LINK has one all-zero record with advice reference 21103.
+		response["strategic_solutions"] = [{
+			"gis_ref": 21103, "applies": True, "confidence": "low",
+			"reason": "The proposal adds a dwelling.", "evidence": [],
+		}]
+		self.response = json.dumps(response)
+
+	def _run(self, **overrides):
+		arguments = {
+			"bucket": "screening-bucket",
+			"prefix": "/case-1/run-1/",
+			"s3_client": self.s3,
+			"implementation_config_path": self.config_path,
+		}
+		arguments.update(overrides)
+		return run_s3_spatial_screening_v3(POLYGON, self.context, "model.yaml", **arguments)
+
+	def test_strategic_solutions_are_sent_judged_and_stored(self):
+		llm, _intersect, _irz = self._patch_pipeline(S3_V3_MODULE)
+
+		result = self._run()
+
+		user_prompt = llm.generate.call_args.args[0]
+		self.assertIn("Strategic solutions:", user_prompt)
+		self.assertIn('"gis_ref": "21103"', user_prompt)
+		self.assertIn("Step 3: answer each strategic solution", llm.generate.call_args.kwargs["system_prompt"])
+		self.assertEqual(result["strategic_solution_answers"], [{
+			"gis_ref": "21103", "applies": True, "confidence": "Low",
+			"reason": "The proposal adds a dwelling.", "evidence": [],
+			"human_review_required": True,
+		}])
+		self.assertTrue(result["human_review_required"])
+
+	def test_missing_strategic_solution_answer_is_rejected(self):
+		llm, _intersect, _irz = self._patch_pipeline(S3_V3_MODULE)
+		response = json.loads(self.response)
+		response["strategic_solutions"] = []
+		llm.generate.return_value = json.dumps(response)
+
+		with self.assertRaisesRegex(ValueError, "exactly one answer for every strategic solution"):
+			self._run()
+
 
 
 if __name__ == "__main__":

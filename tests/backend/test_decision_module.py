@@ -2,6 +2,10 @@ import copy
 import unittest
 
 from backend.src.decision.implementations.decision_module import run_decision
+from backend.src.decision.tools.flagged_decision import run_decision_with_flags
+from backend.src.decision.tools.strategic_solution_decision import (
+    run_decision_with_strategic_solutions,
+)
 
 
 class DecisionModuleTests(unittest.TestCase):
@@ -105,8 +109,15 @@ class DecisionModuleTests(unittest.TestCase):
         self.assertEqual(irz_item["confidence"], "high")
         self.assertEqual(irz_item["evidence"][0], {
             "stage": "spatial_screening",
+            "finding": "All Consultations",
             "evidence": {"source": "planning statement", "quote": "Housing"},
         })
+        # Each IRZ answer keeps its category, value, option text and confidence in 1k.
+        self.assertIn(
+            "spatial_screening: Residential: value 0 (Not applicable), high confidence. "
+            "Development is not applicable.",
+            irz_item["reason"].splitlines(),
+        )
         document_item = next(
             item for item in result["checklist"] if item["guidance_id"] == "1c"
         )
@@ -253,6 +264,109 @@ class DecisionModuleTests(unittest.TestCase):
                 inputs["document_screening"]["amendment"][field] = value
                 with self.assertRaises(ValueError):
                     run_decision(inputs)
+
+
+class FlaggedDecisionTests(unittest.TestCase):
+    setUp = DecisionModuleTests.setUp
+
+    def test_flags_do_not_change_classification(self):
+        self.inputs["document_screening"]["amendment"]["classification"] = "yes"
+        self.inputs["case_intake"]["conditions"]["classification"] = "yes"
+        self.inputs["case_intake"]["pre_application"]["classification"] = "yes"
+        original = copy.deepcopy(self.inputs)
+
+        result = run_decision_with_flags(self.inputs)
+
+        self.assertEqual(result["classification"], "unnecessary")
+        self.assertEqual([item["guidance_id"] for item in result["checklist"]], [
+            "1b", "1f", "1g", "1h", "1i", "1j", "1k",
+        ])
+        self.assertEqual([(item["guidance_id"], item["answer"]) for item in result["flags"]], [
+            ("1c", True), ("1d", True), ("1e", True),
+        ])
+        self.assertEqual(result["flags"][0]["evidence"][0]["stage"], "document_screening")
+        self.assertEqual(self.inputs, original)
+
+    def test_deciding_items_still_make_it_necessary(self):
+        self.inputs["case_intake"]["prior_approval"]["classification"] = "yes"
+        self.inputs["case_intake"]["conditions"]["classification"] = "yes"
+
+        result = run_decision_with_flags(self.inputs)
+
+        self.assertEqual(result["classification"], "necessary")
+        self.assertEqual(result["confidence"], "high")
+
+    def test_unclear_flag_is_recorded(self):
+        self.inputs["case_intake"]["conditions"]["classification"] = "unclear"
+
+        result = run_decision_with_flags(self.inputs)
+
+        conditions = result["flags"][1]
+        self.assertEqual(conditions["guidance_id"], "1d")
+        self.assertFalse(conditions["answer"])
+        self.assertTrue(conditions["unclear"])
+        self.assertEqual(result["classification"], "unnecessary")
+
+    def test_unclear_deciding_signal_is_still_rejected(self):
+        self.inputs["case_intake"]["prior_approval"]["classification"] = "unclear"
+
+        with self.assertRaisesRegex(ValueError, "prior_approval"):
+            run_decision_with_flags(self.inputs)
+
+
+class StrategicSolutionDecisionTests(unittest.TestCase):
+    setUp = DecisionModuleTests.setUp
+
+    def _strategic_solution(self, applies, confidence="High"):
+        return {
+            "gis_ref": "21401", "applies": applies, "confidence": confidence,
+            "reason": "One new dwelling is proposed.",
+            "evidence": [{"source": "case_data.proposal_description", "quote": "Erection of dwelling"}],
+        }
+
+    def test_applying_strategic_solution_makes_1k_yes(self):
+        self.inputs["spatial_screening"]["strategic_solution_answers"] = [
+            self._strategic_solution(True, "Medium"),
+        ]
+
+        result = run_decision_with_strategic_solutions(self.inputs)
+
+        irz_item = result["checklist"][-1]
+        self.assertEqual(irz_item["guidance_id"], "1k")
+        self.assertTrue(irz_item["answer"])
+        self.assertEqual(irz_item["confidence"], "medium")
+        self.assertIn(
+            "spatial_screening: Strategic solution 21401: applies yes, medium confidence. "
+            "One new dwelling is proposed.",
+            irz_item["reason"].splitlines(),
+        )
+        self.assertEqual(irz_item["evidence"][-1]["finding"], "Strategic solution 21401")
+        self.assertEqual(irz_item["evidence"][-1]["evidence"]["quote"], "Erection of dwelling")
+        self.assertEqual(result["classification"], "necessary")
+        self.assertEqual(result["confidence"], "medium")
+        self.assertEqual([item["guidance_id"] for item in result["flags"]], ["1c", "1d", "1e"])
+
+    def test_strategic_solution_that_does_not_apply_keeps_unnecessary(self):
+        self.inputs["spatial_screening"]["strategic_solution_answers"] = [
+            self._strategic_solution(False, "Low"),
+        ]
+
+        result = run_decision_with_strategic_solutions(self.inputs)
+
+        self.assertEqual(result["classification"], "unnecessary")
+        self.assertFalse(result["checklist"][-1]["answer"])
+        self.assertEqual(result["checklist"][-1]["confidence"], "low")
+
+    def test_no_strategic_solutions_matches_flagged_decision(self):
+        self.inputs["spatial_screening"]["strategic_solution_answers"] = []
+
+        self.assertEqual(
+            run_decision_with_strategic_solutions(self.inputs), run_decision_with_flags(self.inputs)
+        )
+
+    def test_missing_strategic_solution_answers_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "strategic_solution_answers"):
+            run_decision_with_strategic_solutions(self.inputs)
 
 
 if __name__ == "__main__":

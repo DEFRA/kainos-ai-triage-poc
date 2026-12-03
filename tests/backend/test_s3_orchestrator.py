@@ -1,12 +1,13 @@
+import importlib
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from backend.orchestrator.implementations.s3_orchestrator import run_s3_consultation
+from backend.orchestrator.implementations.s3_orchestrator_v2 import run_s3_consultation
 
 
-ORCHESTRATOR_MODULE = "backend.orchestrator.implementations.s3_orchestrator"
+ORCHESTRATOR_MODULE = "backend.orchestrator.implementations.s3_orchestrator_v2"
 CONFIG = (
     "required_fields:\n"
     "  case_intake: []\n"
@@ -139,9 +140,44 @@ class S3OrchestratorTests(unittest.TestCase):
         self.assertEqual(self.mocks["intake"].call_args.kwargs["model_config_path"], intake_model)
         self.assertEqual(
             self.mocks["document"].call_args.args[2],
-            Path(__file__).resolve().parents[1] / "environment/model_configs/document.yaml",
+            Path(__file__).resolve().parents[2] / "environment/model_configs/document.yaml",
         )
         self.assertEqual(self.mocks["spatial"].call_args.args[2], "model.yaml")
+
+    def test_document_screening_model_configs_can_be_set_per_call(self):
+        self.config_path.write_text(
+            CONFIG + "model_configs:\n"
+            "  document_screening:\n"
+            "    prioritization: environment/model_configs/ranking.yaml\n"
+            "    pre_screening: /absolute/batches.yaml\n"
+            "    screening: environment/model_configs/consolidation.yaml\n",
+            encoding="utf-8",
+        )
+
+        run = self.run_consultation()
+
+        root = Path(__file__).resolve().parents[2]
+        self.assertEqual(run["errors"], [])
+        self.assertEqual(self.mocks["document"].call_args.args[2], {
+            "prioritization": root / "environment/model_configs/ranking.yaml",
+            "pre_screening": Path("/absolute/batches.yaml"),
+            "screening": root / "environment/model_configs/consolidation.yaml",
+        })
+
+    def test_incomplete_document_screening_model_mapping_stops_before_intake(self):
+        self.config_path.write_text(
+            CONFIG + "model_configs:\n"
+            "  document_screening:\n"
+            "    prioritization: ranking.yaml\n"
+            "    screening: consolidation.yaml\n",
+            encoding="utf-8",
+        )
+
+        run = self.run_consultation()
+
+        self.assertEqual(run["errors"][0]["stage"], "configuration")
+        self.assertIn("pre_screening", run["errors"][0]["message"])
+        self.mocks["intake"].assert_not_called()
 
     def test_invalid_stage_model_config_stops_before_intake(self):
         self.config_path.write_text(CONFIG + "model_configs:\n  case_intake: 123\n", encoding="utf-8")
@@ -172,6 +208,106 @@ class S3OrchestratorTests(unittest.TestCase):
     def test_rejects_empty_bucket(self):
         with self.assertRaisesRegex(ValueError, "bucket"):
             self.run_consultation(bucket=" ")
+
+
+class S3OrchestratorRouteTests(unittest.TestCase):
+    """Each S3 orchestrator version wires its own stage implementations and prompt versions."""
+
+    ROUTES = {
+        "v1": ("s3_spatial_screening_v1", "s3_decision_v1",
+               "case_intake_extraction_v1.md", "screen_documents_v1.md"),
+        "v2": ("s3_spatial_screening_v2", "s3_decision_v2",
+               "case_intake_extraction_v2.md", "screen_documents_v2.md"),
+        "v3": ("s3_spatial_screening_v3", "s3_decision_v3",
+               "case_intake_extraction_v2.md", "screen_documents_v2.md"),
+        "v4": ("s3_spatial_screening_v3", "s3_decision_v4",
+               "case_intake_extraction_v2.md", "screen_documents_v2.md"),
+    }
+
+    def _run_route(self, version, spatial_output, config=CONFIG, intake=None, **arguments):
+        module_name = f"backend.orchestrator.implementations.s3_orchestrator_{version}"
+        module = importlib.import_module(module_name)
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config_path = Path(directory.name) / "orchestrator.yaml"
+        config_path.write_text(config, encoding="utf-8")
+        mocks = {
+            "intake": patch(f"{module_name}.execute_case_intake_stage",
+                            return_value={"email_extraction": intake or case_intake()}),
+            "document": patch(f"{module_name}.run_s3_document_screening",
+                              return_value=document_result()),
+            "spatial": patch(f"{module_name}.run_s3_spatial_screening",
+                             return_value=spatial_output),
+            "decision": patch(f"{module_name}.run_s3_decision",
+                              return_value={"outcome": "no_objection"}),
+            "save": patch(f"{module_name}.upload_json_to_s3", return_value={"key": "unused"}),
+        }
+        mocks = {name: self.enterContext(item) for name, item in mocks.items()}
+        run = module.run_s3_consultation(
+            email_file_path="email.eml", consultation_id="C-1", model_config_path="model.yaml",
+            bucket="bucket", prefix="run-1", implementation_config_path=config_path,
+            s3_client=Mock(), **arguments,
+        )
+        self.assertEqual(run["errors"], [])
+        return module, mocks
+
+    def test_each_route_uses_its_implementations_and_prompts(self):
+        for version, (spatial, decision, intake_prompt, screening_prompt) in self.ROUTES.items():
+            with self.subTest(route=version):
+                module = importlib.import_module(
+                    f"backend.orchestrator.implementations.s3_orchestrator_{version}"
+                )
+                self.assertEqual(
+                    [function.__module__.rsplit(".", 1)[-1] for function in (
+                        module.execute_case_intake_stage, module.run_s3_document_screening,
+                        module.run_s3_spatial_screening, module.run_s3_decision,
+                    )],
+                    ["s3_case_intake_v1", "s3_document_screening_v2", spatial, decision],
+                )
+                spatial_output = {**spatial_result(), "strategic_solution_answers": []}
+                _module, mocks = self._run_route(version, spatial_output)
+
+                self.assertEqual(
+                    Path(mocks["intake"].call_args.kwargs["prompt_path"]).name, intake_prompt
+                )
+                document_kwargs = mocks["document"].call_args.kwargs
+                self.assertEqual(Path(document_kwargs["prompt_path"]).name, screening_prompt)
+                self.assertEqual(
+                    Path(document_kwargs["prioritization_prompt_path"]).name,
+                    "prioritize_documents_v1.md",
+                )
+                self.assertEqual(
+                    Path(document_kwargs["consolidation_prompt_path"]).name,
+                    "consolidate_findings_v1.md",
+                )
+
+    def test_intake_prompt_can_be_overridden(self):
+        _module, mocks = self._run_route("v2", spatial_result(), intake_prompt_path="custom.md")
+
+        self.assertEqual(mocks["intake"].call_args.kwargs["prompt_path"], "custom.md")
+
+    def test_v3_passes_strategic_solution_answers_to_the_decision(self):
+        strategic_answers = [{"gis_ref": "21401", "applies": True}]
+        _module, mocks = self._run_route(
+            "v3", {**spatial_result(), "strategic_solution_answers": strategic_answers}
+        )
+
+        decision_input = mocks["decision"].call_args.args[0]
+        self.assertEqual(
+            decision_input["spatial_screening"]["strategic_solution_answers"], strategic_answers
+        )
+
+    def test_v4_passes_proposal_summary_and_decision_model_config(self):
+        intake = {**case_intake(), "proposal_summary": {"value": "Erection of 8 dwellings"}}
+        _module, mocks = self._run_route(
+            "v4", {**spatial_result(), "strategic_solution_answers": []},
+            config=CONFIG + "model_configs:\n  decision: /absolute/decision.yaml\n",
+            intake=intake,
+        )
+
+        decision_kwargs = mocks["decision"].call_args.kwargs
+        self.assertEqual(decision_kwargs["proposal_summary"], {"value": "Erection of 8 dwellings"})
+        self.assertEqual(decision_kwargs["model_config_path"], Path("/absolute/decision.yaml"))
 
 
 if __name__ == "__main__":

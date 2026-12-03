@@ -1,3 +1,5 @@
+"""S3 decision v1 (as at 1d73f70): every checklist item 1b-1k decides the classification."""
+
 from typing import Any, Optional
 
 from backend.src.utilities.s3_utils import create_s3_client, upload_json_to_s3

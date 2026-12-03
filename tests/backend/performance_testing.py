@@ -11,7 +11,7 @@ project_root = next(
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-from backend.orchestrator.implementations.s3_orchestrator import run_s3_consultation
+from backend.orchestrator.implementations.s3_orchestrator_v2 import run_s3_consultation
 from backend.src.utilities.s3_utils import create_s3_client
 
 # Case intake creates its own S3 client, so the profile is also set in the environment.
@@ -23,7 +23,6 @@ bucket = "ai-triage-test"
 run_stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
 test_prefix = f"s3-end-to-end/{run_stamp}"
 model_config_path = project_root / "environment" / "model_configs" / "bedrock-aws-nova-pro.yaml"
-intake_prompt_path = project_root / "backend" / "src" / "case_intake" / "prompts" / "case_intake_extraction.md"
 
 emails_root = project_root / "data" / "emails"  # set to the folder containing necessary/ and unnecessary/
 results_path = project_root / "data" / f"end_to_end_results_{run_stamp}.csv"
@@ -44,19 +43,27 @@ for ground_truth in ("necessary", "unnecessary"):
                 "error_message": None,
                 "run_id": None,
                 "email_file": email_file_path.name,
+                "checklist_yes": None,
+                "flags_yes": None,
             }
             try:
                 run = run_s3_consultation(
                     email_file_path=email_file_path,
                     consultation_id=consultation_id,
-                    intake_prompt_path=intake_prompt_path,
                     model_config_path=model_config_path,
                     bucket=bucket,
                     prefix=f"{test_prefix}/{ground_truth}/{consultation_id}/{email_file_path.stem}",
                     s3_client=s3_client,
                 )
                 row["run_id"] = run["run_id"]
-                row["predicted"] = run["stage_outputs"]["decision"].get("classification")
+                decision = run["stage_outputs"]["decision"]
+                row["predicted"] = decision.get("classification")
+                row["checklist_yes"] = ",".join(
+                    item["guidance_id"] for item in decision.get("checklist", []) if item["answer"]
+                )
+                row["flags_yes"] = ",".join(
+                    item["guidance_id"] for item in decision.get("flags", []) if item["answer"]
+                )
                 row["consultation_date"] = run["stage_outputs"]["case_intake"]["consultation_date"].get("value")
                 row["lpa_authority"] = run["stage_outputs"]["case_intake"]["lpa_name"].get("value")
                 if run["errors"]:
@@ -70,7 +77,7 @@ for ground_truth in ("necessary", "unnecessary"):
 with results_path.open("w", newline="", encoding="utf-8") as file:
     writer = csv.DictWriter(
         file,
-        fieldnames=["consultation_id", "ground_truth", "predicted", "consultation_date", "lpa_authority", "error_message", "run_id", "email_file"],
+        fieldnames=["consultation_id", "ground_truth", "predicted", "consultation_date", "lpa_authority", "error_message", "run_id", "email_file", "checklist_yes", "flags_yes"],
     )
     writer.writeheader()
     writer.writerows(rows)

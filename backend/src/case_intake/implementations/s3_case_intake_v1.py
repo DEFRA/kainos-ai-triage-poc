@@ -1,3 +1,5 @@
+"""S3 case intake v1: parse the email, store it and its attachments in S3, and extract case fields with the supplied prompt."""
+
 from pathlib import Path
 from backend.src.case_intake.tools.email_parser import parse_email
 from backend.src.case_intake.tools.email_extractor import extract_from_consultation

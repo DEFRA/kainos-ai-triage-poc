@@ -96,7 +96,7 @@ class EmailExtractionTests(unittest.TestCase):
         s3.put_object.side_effect = upload_error
         model = model or MagicMock()
         model.generate.side_effect = [model_response, '{"row": 1}']
-        prompt = Path(__file__).resolve().parents[2] / "backend/src/case_intake/prompts/case_intake_extraction.md"
+        prompt = Path(__file__).resolve().parents[2] / "backend/src/case_intake/prompts/case_intake_extraction_v2.md"
 
         with patch("backend.src.case_intake.tools.email_extractor.LLMClient") as llm_client:
             llm_client.return_value.__enter__.return_value = model

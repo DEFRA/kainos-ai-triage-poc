@@ -17,8 +17,11 @@ requires Field objects for `lpa_reference_id` and `lpa_website`, plus the seven
 case-intake signals used by the decision stage.
 
 Optional `model_configs` entries in [orchestrator.yaml](environment/configs/orchestrator.yaml)
-select separate model YAML files for `case_intake`, `document_screening`, and
-`spatial_screening`. Use absolute paths or paths relative to the repository root;
+select separate model YAML files for `case_intake`, `document_screening`,
+`spatial_screening` and `decision` (used only by `s3_decision_v4`). `document_screening` may be one path or a mapping with
+`prioritization`, `pre_screening` and `screening` paths for the S3 document
+agent's three model calls; the standard API agent uses the `pre_screening` entry.
+Use absolute paths or paths relative to the repository root;
 `null` or omitted entries use the orchestrator's existing `model_config_path`.
 The local API receives case intake as input, and the decision stage is deterministic.
 
@@ -99,7 +102,7 @@ from pathlib import Path
 from backend.src.utilities.llm_client import LLMClient
 
 system_prompt = Path(
-  "backend/src/spatial_screening/prompts/answer_irz_category.md"
+  "backend/src/spatial_screening/prompts/answer_irz_category_v2.md"
 ).read_text(encoding="utf-8")
 
 with LLMClient("environment/model_configs/ollama-placeholder.yaml") as client:
@@ -343,7 +346,7 @@ and model's supported inputs. No documents/pages are silently dropped, no
 automatic splitting or model retries are added, and all evidence uses one model
 call. Council HTTP requests use the bounded 429 retries described above.
 
-The default [screening prompt](backend/src/document_screening/prompts/screen_documents.md)
+The default [screening prompt](backend/src/document_screening/prompts/screen_documents_v2.md)
 requests a JSON object of development and environmental evidence with source
 references rather than a final consultation decision. Pass `prompt_path` to use
 another prompt, or edit the default file. The agent parses the response as JSON
@@ -361,7 +364,7 @@ The separate [prioritized implementation](backend/src/document_screening/impleme
 retrieves and saves application metadata first, asks the model to rank each
 document, downloads selected documents concurrently, then extracts and screens
 only successful downloads. The ranking prompt is
-[prioritize_documents.md](backend/src/document_screening/prompts/prioritize_documents.md).
+[prioritize_documents_v1.md](backend/src/document_screening/prompts/prioritize_documents_v1.md).
 Model or invalid-ranking failures raise before downloading. Uncertain rankings
 are forced to `must`. Per-document download failures warn and are recorded in
 metadata as `downloaded: false` with a `download_error`; they do not stop other
@@ -411,12 +414,43 @@ still propagate; no oversized request is silently truncated by the agent.
 
 ### S3 document screening
 
-The standalone [S3 implementation](backend/src/document_screening/implementations/s3_document_agent.py)
-performs the same prioritized screening sequence and stores its generated artifacts
-in S3. It does not change the document screening selected by the API orchestrator.
+The standalone [S3 implementation](backend/src/document_screening/implementations/s3_document_screening_v2.py)
+prioritizes documents, then screens them in two model passes and stores its
+generated artifacts in S3. It does not change the document screening selected by
+the API orchestrator.
+
+1. **Prioritization** ranks the document list from metadata.
+2. **Pre-screening** sends fixed-size batches of downloaded documents, each with
+   the [extraction prompt](backend/src/document_screening/prompts/screen_documents_v2.md),
+   in concurrent calls. Their outputs are not validated.
+3. **Screening** sends every batch output to the
+   [consolidation prompt](backend/src/document_screening/prompts/consolidate_findings_v1.md),
+   whose output is validated and merged as the final findings.
+
+`pre_screening_batch_size`, `max_pre_screening_batch_characters` and
+`max_concurrent_pre_screening_calls` in
+[document_screening.yaml](environment/configs/document_screening.yaml) control
+batching: a batch closes at the document limit or before exceeding the character
+limit. A larger document is split (by pages, text, sheets or cells) into separate
+batches, halving again until every part fits or cannot be split further.
+`clean_document_text`
+collapses whitespace, shortens separator runs and drops repeated PDF page
+headers/footers before text is sent. A failed batch stops the stage; retries are only the model config's
+`max_attempts`. The limit counts characters, not tokens, so a part can still
+exceed a model's context.
+
+Before ranking, `must_document_patterns` (matched against each document's type and
+description) and `skip_document_type_patterns` (matched against its type) in the
+same file assign `must` or `skip` without the model; must wins when both match.
+Text is lower-cased and punctuation becomes spaces before matching. Matched
+documents are recorded with `priority_source: "rule"` and the rule in their
+reason. The remaining documents are sent to the ranking model as `1..N` and mapped
+back to their LPA IDs. Missing, repeated or invented IDs in the ranking become
+`prioritization_warnings` in the metadata rather than errors, as does every
+document matching a skip rule.
 
 ```python
-from backend.src.document_screening.implementations.s3_document_agent import (
+from backend.src.document_screening.implementations.s3_document_screening_v2 import (
   run_s3_document_screening,
 )
 from backend.src.utilities.s3_utils import create_s3_client
@@ -424,7 +458,12 @@ from backend.src.utilities.s3_utils import create_s3_client
 result = run_s3_document_screening(
   reference="25/03341/CDPN",
   base_url="https://planningapps.sheffield.gov.uk/online-applications/",
-  model_config_path="environment/model_configs/gemma3-12b.yaml",
+  # Or one path for all three calls.
+  model_configs={
+    "prioritization": "environment/model_configs/gemma3-12b.yaml",
+    "pre_screening": "environment/model_configs/gemma3-12b.yaml",
+    "screening": "environment/model_configs/gemma3-12b.yaml",
+  },
   bucket="my-consultation-bucket",
   prefix="consultations/example/run-001",
   s3_client=create_s3_client(region="eu-west-2", profile_name="my-profile"),
@@ -440,7 +479,7 @@ are overwritten, and a reused prefix can also retain stale objects from earlier
 runs. S3 bucket versioning, if enabled, is independent of this implementation.
 
 Under the prefix, the implementation stores the metadata JSON, successfully
-downloaded documents, `rendered-pages/` images, the full prioritized run record,
+downloaded documents, `rendered-pages/` images, the raw prioritization response, `pre-screening/` batch responses, the full prioritized run record,
 and the final-output JSON. Relative `saved_as` names in the metadata and sources
 are relative to that prefix. The returned `storage.objects` maps each relative
 artifact path to its bucket, key, S3 URI and version; the persisted run record
@@ -458,14 +497,29 @@ bucket and retention policy.
 
 ### S3 spatial screening
 
-The standalone [S3 spatial implementation](backend/src/spatial_screening/implementations/s3_spatial_agent.py)
-performs the same IRZ spatial screening sequence as the
+[s3_spatial_screening_v2.py](backend/src/spatial_screening/implementations/s3_spatial_screening_v2.py)
+performs the same IRZ spatial screening sequence as the local
 [IRZ code agent](backend/src/spatial_screening/implementations/irz_code_agent.py)
-and stores the complete result in S3. The orchestrator still uses the local IRZ
-code agent.
+and stores the complete result in S3.
+
+Both send the IRZ categories, the consultation context, the site's settlement type and
+its best and most versatile land overlap to the model with
+[answer_irz_category_v2.md](backend/src/spatial_screening/prompts/answer_irz_category_v2.md).
+[s3_spatial_screening_v1.py](backend/src/spatial_screening/implementations/s3_spatial_screening_v1.py)
+is the version as at commit `1d73f70` (prompt v1, no land overlap in the model context).
+[s3_spatial_screening_v3.py](backend/src/spatial_screening/implementations/s3_spatial_screening_v3.py)
+uses [answer_irz_category_v3.md](backend/src/spatial_screening/prompts/answer_irz_category_v3.md),
+which also sends the site's strategic solutions (`gis_ref` and `guidance`) and asks the model whether
+each one applies. Its result adds `strategic_solution_answers`, and low-confidence answers also set
+`human_review_required`.
+
+To try a prompt or model on stored runs without the IRZ endpoint, LPA or document calls, download
+the `run.json` files and run
+`uv run python tests/backend/replay_irz_answers.py <runs directory> <output directory> [--model-config <yaml>] [--route s3_v2|s3_v3]`.
+This makes one live model call per run and scores the new answers with that route's decision rules.
 
 ```python
-from backend.src.spatial_screening.implementations.s3_spatial_agent import (
+from backend.src.spatial_screening.implementations.s3_spatial_screening_v2 import (
   run_s3_spatial_screening,
 )
 from backend.src.utilities.s3_utils import create_s3_client
@@ -495,12 +549,40 @@ and chains the original cause.
 
 ### S3 decision
 
-The standalone [S3 decision implementation](backend/src/decision/implementations/s3_decision_agent.py)
-runs the same deterministic rules as the [decision module](backend/src/decision/implementations/decision_module.py)
-and writes `<prefix>/decision.json` to S3. Its inputs are the stage outputs passed by the caller.
+The S3 decision implementations write `<prefix>/decision.json` to S3. Their inputs are the stage
+outputs passed by the caller, and the classification rules are deterministic.
+
+- [s3_decision_v1.py](backend/src/decision/implementations/s3_decision_v1.py): the rules of the
+  [decision module](backend/src/decision/implementations/decision_module.py); every checklist item
+  1b-1k decides the classification.
+- [s3_decision_v2.py](backend/src/decision/implementations/s3_decision_v2.py): amendment (1c),
+  conditions (1d) and pre-application (1e) are returned under `flags` and do not affect
+  `classification` or `confidence`. Flags also accept an `unclear` signal.
+- [s3_decision_v3.py](backend/src/decision/implementations/s3_decision_v3.py): v2 with strategic
+  solutions counted under 1k: 1k is `yes` when any IRZ category answer is above zero or any strategic
+  solution applies. It requires `spatial_screening.strategic_solution_answers` (an empty list when
+  there are none).
+- [s3_decision_v4.py](backend/src/decision/implementations/s3_decision_v4.py): the v3 rules, then
+  one model call ([review_decision_v1.md](backend/src/decision/prompts/review_decision_v1.md)) given
+  the proposal summary and the rule decision. It adds `reason` (at most two sentences explaining the
+  rule decision), `opinion` (`agreement`: `agree`, `disagree` or `uncertain`, plus a 2-5 sentence
+  `commentary`; advisory only) and `review_model`. The classification is never taken from the model.
+  If the call or validation fails, `reason` and `opinion` are null, `review_error` says why, the raw
+  response (if any) is uploaded as `decision-review-response.txt`, and the rule decision is still
+  stored. The model is set by `model_configs.decision` in
+  [orchestrator.yaml](environment/configs/orchestrator.yaml).
+
+In every version, the 1j and 1k reason lines name each IRZ category or strategic solution with its
+value (or whether it applies), option text and confidence, and their evidence entries carry a
+`finding` label naming the category or strategic solution. This output-only change to the shared
+decision tools applies to all routes; answers and classifications are unchanged.
+
+To compare the decision implementations on stored runs without model or external calls, download
+the `run.json` files and run `uv run python tests/backend/rescore_decisions.py <runs directory>`.
+v3 is included when every run has strategic-solution answers.
 
 ```python
-from backend.src.decision.implementations.s3_decision_agent import run_s3_decision
+from backend.src.decision.implementations.s3_decision_v2 import run_s3_decision
 
 result = run_s3_decision(
   stage_outputs,
@@ -509,19 +591,45 @@ result = run_s3_decision(
 )
 ```
 
-### Orchestrators
+### Orchestrators and routes
 
-Two standalone orchestrators run the consultation flow in sequence and stop on the
-first stage error. Both return a run record with `run_id`, `consultation_id`,
-`stage_outputs` and `errors`. A failure to save the run is added to `errors` and does
-not raise.
+Each orchestrator is a route: a fixed combination of stage implementations and prompt versions.
+Orchestrators run the stages in sequence and stop on the first stage error. They return a run
+record with `run_id`, `consultation_id`, `stage_outputs` and `errors`. A failure to save the run is
+added to `errors` and does not raise.
 
-- [Local orchestrator](backend/orchestrator/implementations/orchestrator.py): `run_consultation(case_data, model_config_path, output_directory)`
-  accepts the case intake output directly, runs document screening, spatial screening and
-  decision, and saves `run.json` to `output_directory`.
-- [S3 orchestrator](backend/orchestrator/implementations/s3_orchestrator.py): `run_s3_consultation(...)`
-  runs case intake from an email file, then the three later stages, and saves each stage
-  under its own prefix. The run record is saved as `<prefix>/run.json`.
+- [Local orchestrator](backend/orchestrator/implementations/orchestrator.py) (API):
+  `run_consultation(case_data, model_config_path, output_directory)` accepts the case intake output
+  directly, runs document screening, spatial screening and decision, and saves `run.json` to
+  `output_directory`.
+- S3 orchestrators: `run_s3_consultation(...)` runs case intake from an email file, then the three
+  later stages, and saves each stage under its own prefix and the run record as `<prefix>/run.json`.
+  Each version passes its own prompt versions; `intake_prompt_path` is optional and overrides the
+  route's intake prompt.
+
+| Route | Orchestrator | Case intake | Document screening | Spatial screening | Decision |
+|---|---|---|---|---|---|
+| `s3_v1` (as at `1d73f70`) | [s3_orchestrator_v1](backend/orchestrator/implementations/s3_orchestrator_v1.py) | `s3_case_intake_v1` + `case_intake_extraction_v1` | `s3_document_screening_v2` + `prioritize_documents_v1`, `screen_documents_v1`, `consolidate_findings_v1` | `s3_spatial_screening_v1` + `answer_irz_category_v1` | `s3_decision_v1` |
+| `s3_v2` (1c-1e as flags, tightened prompts) | [s3_orchestrator_v2](backend/orchestrator/implementations/s3_orchestrator_v2.py) | `s3_case_intake_v1` + `case_intake_extraction_v2` | `s3_document_screening_v2` + `prioritize_documents_v1`, `screen_documents_v2`, `consolidate_findings_v1` | `s3_spatial_screening_v2` + `answer_irz_category_v2` | `s3_decision_v2` |
+| `s3_v3` (strategic solutions in 1k) | [s3_orchestrator_v3](backend/orchestrator/implementations/s3_orchestrator_v3.py) | as `s3_v2` | as `s3_v2` | `s3_spatial_screening_v3` + `answer_irz_category_v3` | `s3_decision_v3` |
+| `s3_v4` (decision reason and opinion) | [s3_orchestrator_v4](backend/orchestrator/implementations/s3_orchestrator_v4.py) | as `s3_v2` | as `s3_v2` | as `s3_v3` | `s3_decision_v4` + `review_decision_v1` |
+
+Implementations with no route: `s3_document_screening_v1` (earlier S3 document agent without
+consolidation), and the local `prioritized_document_agent` and `spatial_agent`
+(`answer_irz_question_v1`).
+
+Naming convention:
+
+- Orchestrators are `<storage>_orchestrator_v<N>.py` and stage implementations are
+  `<storage>_<stage>_v<N>.py`, with N in chronological order. All versions of one storage and stage
+  keep the same entry function, so switching is an import change. The module docstring says what
+  the version changes.
+- Prompts are `<name>_v<N>.md`. A prompt used by an existing route is not edited; copy it to the
+  next version.
+- Tools are named by purpose and are not versioned. Do not change the behaviour of a tool an
+  existing route uses; add a new function or file.
+- To try a change, add new versions of the stages it touches and a new orchestrator version that
+  wires them, leaving existing routes unchanged.
 
 S3 layout for the S3 orchestrator:
 

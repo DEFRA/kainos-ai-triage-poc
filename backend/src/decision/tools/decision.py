@@ -20,11 +20,17 @@ def _or_confidence(outcomes: list[tuple[bool, str | None]]) -> str | None:
     return min(confidences, key=confidence_order.__getitem__)
 
 
-def _checklist_item(guidance_id: str, findings: list[tuple[str, dict, bool]]) -> dict:
+def _checklist_item(guidance_id: str, findings: list[tuple]) -> dict:
+    """Combine (stage, finding, answer) findings into one checklist item.
+
+    A finding may add a fourth element naming it (an IRZ category or strategic
+    solution); the name prefixes its reason line and tags its evidence entries.
+    """
     reasons = []
     evidence = []
     outcomes = []
-    for stage, finding, answer in findings:
+    for stage, finding, answer, *name in findings:
+        name = name[0] if name else None
         reason = finding.get("reason", "")
         confidence = finding.get("confidence")
         if not isinstance(reason, str):
@@ -32,7 +38,7 @@ def _checklist_item(guidance_id: str, findings: list[tuple[str, dict, bool]]) ->
         if confidence not in (None, "high", "medium", "low"):
             raise ValueError(f"{guidance_id}: invalid confidence.")
         if reason:
-            reasons.append(f"{stage}: {reason}")
+            reasons.append(f"{stage}: {name}: {reason}" if name else f"{stage}: {reason}")
         outcomes.append((answer, confidence))
         items = finding.get("evidence", [])
         if not isinstance(items, list):
@@ -40,7 +46,10 @@ def _checklist_item(guidance_id: str, findings: list[tuple[str, dict, bool]]) ->
         for item in items:
             if not isinstance(item, dict):
                 raise ValueError(f"{guidance_id}: each evidence item must be a mapping.")
-            evidence.append({"stage": stage, "evidence": item})
+            evidence.append(
+                {"stage": stage, "finding": name, "evidence": item}
+                if name else {"stage": stage, "evidence": item}
+            )
     return {
         "guidance_id": guidance_id,
         "answer": any(answer for answer, confidence in outcomes),
@@ -138,18 +147,30 @@ def run_decision(stage_outputs: dict) -> dict:
             for item in evidence
         ):
             raise ValueError(f"IRZ answer {category!r} has invalid evidence.")
+        confidence = confidence.lower() if confidence is not None else None
+        reason = answer.get("reason", "")
+        if not isinstance(reason, str):
+            raise ValueError(f"IRZ answer {category!r} reason must be text.")
+        # The selected value, option text and confidence are kept on the reason line so
+        # each category's answer stays readable once all categories are combined.
+        text = answer.get("text")
+        details = f"value {value}" + (f" ({text.strip()})" if isinstance(text, str) and text.strip() else "")
+        if confidence is not None:
+            details += f", {confidence} confidence"
         finding = {
-            "reason": answer.get("reason", ""),
-            "confidence": confidence.lower() if confidence is not None else None,
+            "reason": f"{details}. {reason}" if reason else details,
+            "confidence": confidence,
             "evidence": evidence,
         }
-        irz_findings.append(("spatial_screening", finding, value > 0))
+        irz_findings.append(("spatial_screening", finding, value > 0, category))
         if category == "All Consultations":
             all_consultations = (value, finding)
     if all_consultations is None:
         raise ValueError("IRZ answers must include All Consultations for checklist item 1j.")
     value, finding = all_consultations
-    checklist.append(_checklist_item("1j", [("spatial_screening", finding, value == 1)]))
+    checklist.append(_checklist_item(
+        "1j", [("spatial_screening", finding, value == 1, "All Consultations")]
+    ))
     checklist.append(_checklist_item("1k", irz_findings))
     return {
         "classification": "necessary" if any(item["answer"] for item in checklist) else "unnecessary",
