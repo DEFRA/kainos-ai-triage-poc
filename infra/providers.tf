@@ -3,8 +3,13 @@ provider "aws" {
 
   default_tags {
     tags = merge({
-      Project     = "ne-triage-poc"
-      Environment = "poc"
+      Environment = "POC"
+      Project     = "Customer Platform and Guidance"
+      Region      = "eu-west-2"
+      ServiceCode = "DIP"
+      ServiceName = "Customer Platform and Guidance"
+      ServiceType = "LOB"
+      Source      = "Terraform managed"
       }, var.owner == null ? {} : { Owner = var.owner },
       var.cost_centre == null ? {} : { CostCentre = var.cost_centre }
     )

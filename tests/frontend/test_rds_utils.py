@@ -1,6 +1,5 @@
 import os
 import unittest
-from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from psycopg import sql
@@ -83,31 +82,44 @@ class TestInsertReview(unittest.TestCase):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         cursor.fetchone.return_value = {"id": 123}
-        review_datetime = datetime(2026, 11, 24, tzinfo=timezone.utc)
         table_name = 'reviews; DROP TABLE "cases"'
 
         result = rds_utils.insert_review(
             connection,
             table_name=table_name,
+            username="user1",
             consultation_id="consultation-1",
-            review_datetime=review_datetime,
-            reviewer_name="Reviewer",
-            agree_or_disagree="agree",
-            comments="Looks good",
+            run_id="run-1",
+            agree_disagree="agree",
+            review="Looks good",
         )
 
         query, params = cursor.execute.call_args.args
         self.assertEqual(
             query,
             sql.SQL(
-                "INSERT INTO {} (consultation_id, review_datetime, reviewer_name, "
-                "agree_or_disagree, comments) VALUES (%s, %s, %s, %s, %s) RETURNING id"
+                "INSERT INTO {} (username, consultation_id, run_id, agree_disagree, review) "
+                "VALUES (%s, %s, %s, %s, %s) RETURNING id"
             ).format(sql.Identifier(table_name)),
         )
-        self.assertEqual(params, ("consultation-1", review_datetime, "Reviewer", "agree", "Looks good"))
+        self.assertEqual(params, ("user1", "consultation-1", "run-1", "agree", "Looks good"))
         self.assertEqual(result, 123)
         connection.cursor.assert_called_once_with(row_factory=rds_utils.dict_row)
         connection.commit.assert_not_called()
+
+    def test_insert_rejects_unknown_agree_disagree(self):
+        connection = MagicMock()
+        with self.assertRaises(ValueError):
+            rds_utils.insert_review(
+                connection,
+                table_name="reviews",
+                username="user1",
+                consultation_id="consultation-1",
+                run_id="run-1",
+                agree_disagree="maybe",
+                review="Unsure",
+            )
+        connection.cursor.assert_not_called()
 
 
 if __name__ == "__main__":
