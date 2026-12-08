@@ -6,6 +6,26 @@ The project requires Python 3.12 or newer; local development is pinned to
 Python 3.12.12. Use `uv sync` to create the project environment and install
 dependencies.
 
+## Secret and PII pre-commit hook
+
+A [gitleaks](https://github.com/gitleaks/gitleaks) pre-commit hook blocks
+commits containing secrets or PII (email addresses, National Insurance numbers,
+UK phone numbers, credentials). Rules live in `.gitleaks.toml` and follow the
+Defra shared baseline in `DEFRA/ffc-shared-actions`. Install it once per clone:
+
+```sh
+uvx pre-commit install
+```
+
+If a global `core.hooksPath` is set, `pre-commit install` refuses; either unset
+it or install with `GIT_CONFIG_GLOBAL=/dev/null uvx pre-commit install` when the
+global hooks chain to `.git/hooks`. Behind TLS inspection, add `--system-certs`
+to `uvx` and set `SSL_CERT_FILE` to a bundle containing the corporate CA.
+
+Use example data (`@example.com`, `.test` domains, Ofcom drama numbers) in
+fixtures. Allowlist a confirmed false positive in `.gitleaks.toml` with a
+comment explaining why it is safe. Never bypass the hook with `--no-verify`.
+
 ## Run a consultation
 
 The API currently runs case intake, document screening, spatial screening, and
