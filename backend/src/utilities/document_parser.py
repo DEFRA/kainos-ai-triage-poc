@@ -2,6 +2,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional, Union
+import threading
 import pypdfium2 as pdfium
 from docx import Document
 from docx.text.paragraph import Paragraph
@@ -14,6 +15,10 @@ from zipfile import BadZipFile
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from striprtf.striprtf import rtf_to_text
+
+
+# PDFium isn't thread-safe: concurrent calls from parallel pipelines segfault the process
+_PDFIUM_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -55,7 +60,7 @@ def parse_pdf(
     output_directory = Path(output_directory).resolve()
     pages = []
 
-    with pdfium.PdfDocument(source_path) as document:
+    with _PDFIUM_LOCK, pdfium.PdfDocument(source_path) as document:
         document.init_forms()
         if render_images:
             output_directory.mkdir(parents=True, exist_ok=True)
