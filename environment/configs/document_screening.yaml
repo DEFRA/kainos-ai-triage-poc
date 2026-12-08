@@ -1,5 +1,7 @@
 document_screening:
-  max_concurrent_downloads: 5
+  # Changed from 5 to 3 (08/12/2026) for the assurance testing runs: with 6 consultations
+  # in parallel, 5 downloads each meant up to 30 simultaneous requests to council websites.
+  max_concurrent_downloads: 3
   include_maybe: false
   include_attachments: false
   default_polygon_area_square_metres: 50000
@@ -49,9 +51,15 @@ document_screening:
     - 'public register|work card|attachment summary'
 
 lpa:
-  request_interval_seconds: 0
-  retry_increment_seconds: 2
-  max_retries: 3
+  # Changed from 0 to 0.5 (08/12/2026) for the assurance testing runs: spaces out requests
+  # so council websites see steadier traffic and are less likely to rate-limit or drop us.
+  request_interval_seconds: 0.5
+  # Changed from 2 to 5 (08/12/2026) for the assurance testing runs: longer waits between
+  # retries give a struggling council website time to recover.
+  retry_increment_seconds: 5
+  # Changed from 3 to 5 (08/12/2026) for the assurance testing runs: rides out brief
+  # council website outages instead of failing the consultation.
+  max_retries: 5
   max_wait_seconds: 60
   refresh_session_on_429: true
   session_refresh_wait_seconds: 60

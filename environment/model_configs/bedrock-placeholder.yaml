@@ -6,6 +6,8 @@ region: <region>
 max_output_tokens: 1500
 connect_timeout_seconds: 10
 read_timeout_seconds: 120
+# Total tries per call, including the first; 1 means no retries, so a throttled, timed-out or dropped call fails straight away
+# A call that timed out may still have been processed, and charged, before it is retried
 max_attempts: 1
 
 # Optional AWS profile; otherwise use the default AWS credential chain.
