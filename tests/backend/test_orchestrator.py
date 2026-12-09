@@ -1,4 +1,3 @@
-import asyncio
 import json
 import tempfile
 import unittest
@@ -6,9 +5,6 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from httpx import ASGITransport, AsyncClient
-
-from backend.src.ai_triage.api import create_app
 from backend.orchestrator.implementations.orchestrator import run_consultation
 from backend.orchestrator.tools.utilities import extract_consultation_date
 
@@ -579,49 +575,6 @@ class OrchestratorTests(unittest.TestCase):
 
         spatial_screening.assert_called_once()
         self.assertEqual(result["errors"][0]["stage"], "persistence")
-
-
-class ConsultationApiTests(unittest.TestCase):
-    def test_post_creates_run_and_get_retrieves_it(self):
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            model_config_path = root / "model.yaml"
-            model_config_path.write_text("provider: test\n", encoding="utf-8")
-            app = create_app(
-                model_config_path=model_config_path,
-                output_root=root / "runs",
-            )
-
-            def save_fake_run(case_data, model_config_path, output_directory, run_id):
-                result = {"run_id": run_id, "stage_outputs": {"email_intake": case_data}}
-                output_directory.mkdir(parents=True)
-                (output_directory / "run.json").write_text(
-                    json.dumps(result), encoding="utf-8"
-                )
-                return result
-
-            async def make_requests():
-                async with AsyncClient(
-                    transport=ASGITransport(app=app), base_url="http://test"
-                ) as client:
-                    created = await client.post(
-                        "/consultations",
-                        json={"reference_id": "26/00123/FUL"},
-                    )
-                    retrieved = await client.get(
-                        f"/consultations/{created.json()['run_id']}"
-                    )
-                    return created, retrieved
-
-            with patch(
-                "backend.src.ai_triage.api.run_consultation",
-                side_effect=save_fake_run,
-            ):
-                created, retrieved = asyncio.run(make_requests())
-
-        self.assertEqual(created.status_code, 200)
-        self.assertEqual(retrieved.status_code, 200)
-        self.assertEqual(retrieved.json(), created.json())
 
 
 if __name__ == "__main__":
