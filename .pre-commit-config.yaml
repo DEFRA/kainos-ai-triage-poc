@@ -1,0 +1,8 @@
+# Blocks commits containing secrets or PII (emails, NI numbers, UK phone numbers).
+# Install once per clone:  uvx pre-commit install
+# Scan everything:         uvx pre-commit run --all-files
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.28.0
+    hooks:
+      - id: gitleaks

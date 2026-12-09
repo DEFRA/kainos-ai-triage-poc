@@ -1,0 +1,70 @@
+# Gitleaks rules for secret and PII scanning, used by the pre-commit hook.
+# Mirrors the DEFRA baseline in DEFRA/ffc-shared-actions/.gitleaks.toml
+# (Confluence: "Secret scanning and pre-commit hook") and adds UK PII rules.
+# Add allowlist entries only for confirmed non-sensitive values, with a reason.
+
+title = "kainos-ai-triage-poc secret and PII scanner"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id          = "db-connection-string"
+description = "Database connection string with embedded password"
+regex       = '''(?i)(postgres|postgresql|mssql|mysql):\/\/[^:\s]+:[^@\s]{8,}@'''
+tags        = ["database", "secret"]
+
+[[rules]]
+id          = "notify-api-key"
+description = "GOV.UK Notify API key"
+regex       = '''(?i)notify[_\-]?api[_\-]?key[a-zA-Z]*[\s\S]{0,20}[=:]\s*["']?([a-z0-9_\-]{72,})'''
+tags        = ["notify", "secret"]
+
+[[rules]]
+id          = "plaintext-email-address"
+description = "Plain text email address (potential PII)"
+regex       = '''[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}'''
+tags        = ["email", "pii"]
+
+  [rules.allowlist]
+  regexes = [
+    # IANA-reserved and placeholder domains
+    '''[a-zA-Z0-9._%+\-]+@(example\.(com|org|net)|domain\.com|test\.com|localhost)''',
+    # RFC 2606 / 6761 reserved names: example.* and *.example/.test/.invalid
+    '''[a-zA-Z0-9._%+\-]+@([a-zA-Z0-9\-]+\.)*example(\.[a-zA-Z.]+)?\b''',
+    '''[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.(test|invalid)\b''',
+    # Public council consultation mailbox used in mock LPA data, not a person
+    '''planning\.consultations@eastriding\.gov\.uk''',
+    # GitHub noreply addresses (commit metadata, not personal mailboxes)
+    '''[a-zA-Z0-9._%+\-]+@users\.noreply\.github\.com''',
+  ]
+
+[[rules]]
+id          = "uk-national-insurance-number"
+description = "UK National Insurance number (PII)"
+regex       = '''(?i)\b(?:[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z])\s?\d{2}\s?\d{2}\s?\d{2}\s?[A-D]\b'''
+tags        = ["nino", "pii"]
+
+[[rules]]
+id          = "uk-phone-number"
+description = "UK phone number (potential PII)"
+# Word-bounded so longer codes (e.g. 13-digit IRZ codes) do not match.
+regex       = '''(?:^|[^\w])(?:\+44\s?(?:\(0\)\s?)?|0)(?:7\d{3}[\s\-]?\d{3}[\s\-]?\d{3}|[1-3]\d[\s\-]?\d{4}[\s\-]?\d{4}|[1-3]\d{2}[\s\-]?\d{3}[\s\-]?\d{4}|[1-3]\d{3}[\s\-]?\d{3}[\s\-]?\d{3,4}|[1-3]\d{4}[\s\-]?\d{5,6})(?:[^\w]|$)'''
+tags        = ["phone", "pii"]
+
+  [rules.allowlist]
+  regexes = [
+    # Ofcom reserved drama/fiction ranges, safe for tests and docs
+    '''(?:\+44\s?|0)7700[\s\-]?900[\s\-]?\d{3}''',
+    '''(?:\+44\s?|0)20[\s\-]?7946[\s\-]?0\d{3}''',
+    '''(?:\+44\s?|0)1632[\s\-]?960[\s\-]?\d{3}''',
+  ]
+
+[allowlist]
+description = "Lock files and binary data that cannot hold reviewable PII"
+paths = [
+  '''(^|/)uv\.lock$''',
+  '''(^|/)apm\.lock\.yaml$''',
+  '''\.pem$''',
+  '''\.gdb/''',
+]
