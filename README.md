@@ -1,21 +1,165 @@
 # AI triage PoC
 
-Experiments supporting the planning consultation caseworker journey.
+A proof of concept exploring how conventional software, GIS checks and AI can
+support Natural England caseworkers in triaging planning consultations from
+local planning authorities (LPAs).
 
-The project requires Python 3.12 or newer; local development is pinned to
-Python 3.12.12. Use `uv sync` to create the project environment and install
-dependencies.
+Given a consultation email, the pipeline gathers the evidence a caseworker
+would look for and classifies the consultation as `necessary` or `unnecessary`
+against the consultation checklist, showing the answer and evidence for each
+checklist item. Caseworkers can review the results in a Streamlit app.
 
-## Secret and PII pre-commit hook
+> **Status:** discovery PoC, not a production system. It supports caseworkers;
+> it does not make final decisions, draft responses or send anything. All
+> outputs are experimental and need human review.
+
+## Contents
+
+- [How it works](#how-it-works)
+- [Repository layout](#repository-layout)
+- [Getting started](#getting-started)
+- [Running a consultation](#running-a-consultation)
+- [Routes and versions](#routes-and-versions)
+- [Evaluating accuracy](#evaluating-accuracy)
+- [Reviewer app](#reviewer-app)
+- [Deployment](#deployment)
+- [Tests](#tests)
+- [Further documentation](#further-documentation)
+- [Component reference](#component-reference)
+
+## How it works
+
+```mermaid
+flowchart LR
+    email[Consultation email<br>.eml / .msg] --> intake[1. Case intake]
+    intake --> documents[2. Document screening]
+    documents --> spatial[3. Spatial screening]
+    spatial --> decision[4. Decision]
+    decision --> run[(run.json<br>in S3)]
+    run -. loaded outside this repo .-> database[(PostgreSQL)]
+    database --> app[Reviewer app]
+```
+
+| Stage | What it does | External systems | LLM calls |
+|---|---|---|---|
+| 1. Case intake | Parses the email and attachments and extracts the LPA reference, LPA website, consultation date, proposal summary and consultation-type signals (EIA, amendment, conditions, pre-application, prior approval, minerals/waste). | S3, Bedrock | One extraction call, plus one to tidy the LPA website |
+| 2. Document screening | Finds the application on the LPA's Idox Public Access portal, reads its metadata, site boundary and document list, selects relevant documents (regex rules, then LLM ranking) and extracts development and environmental evidence from them. | LPA portal, S3, Bedrock | Ranking, batched pre-screening, one consolidation call |
+| 3. Spatial screening | Runs local GIS checks (urban/rural, best and most versatile (BMV) agricultural land, protected landscapes), looks up the site's Impact Risk Zone (IRZ) codes and asks an LLM which IRZ categories apply to this development. | Internal IRZ service, local GIS data, S3, Bedrock | One call |
+| 4. Decision | Applies the checklist rules below deterministically and returns a classification, a confidence and the evidence per item. | S3 | None (route `s3_v4` adds an advisory explanation) |
+
+An orchestrator runs the stages in this fixed order. Between stages it checks
+the required fields listed in
+[orchestrator.yaml](environment/configs/orchestrator.yaml), stops at the first
+failing stage and saves a run record (`run.json`) with `run_id`,
+`consultation_id`, each stage's output under `stage_outputs`, and `errors`.
+
+There are two entry points:
+
+- **S3 orchestrators** start from an email file and store every stage's
+  artifacts in S3. Each version is a fixed combination of stage versions and
+  prompts, called a route (see [Routes and versions](#routes-and-versions)).
+  These are used for end-to-end evaluation.
+- **Local orchestrator** starts from already-extracted case intake JSON, runs
+  the other three stages and saves runs on local disk.
+
+### Decision checklist
+
+Each item is `yes` when its rule holds:
+
+| Item | Rule | Source |
+|---|---|---|
+| 1b | EIA screening or EIA scoping signal is `yes` | Case intake |
+| 1c | Amendment signal is `yes` | Document screening |
+| 1d | Conditions signal is `yes` | Case intake |
+| 1e | Pre-application signal is `yes` | Case intake |
+| 1f | Prior approval signal is `yes` | Case intake |
+| 1g | Existing minerals/waste signal is `yes` in either stage | Case intake, document screening |
+| 1h | New minerals/waste signal is `yes` in either stage | Case intake, document screening |
+| 1i | Site overlaps BMV land by more than 20 ha | Spatial screening |
+| 1j | IRZ "All Consultations" answer is 1 | Spatial screening |
+| 1k | Any IRZ category answer is above 0 | Spatial screening |
+
+The classification is `necessary` when any deciding item is `yes`, otherwise
+`unnecessary`. From route `s3_v2`, items 1c-1e are returned as `flags` for the
+caseworker and no longer decide the classification. From `s3_v3`, 1k is also
+`yes` when any IRZ strategic solution applies. Confidence is the highest known
+confidence among `yes` items for a `necessary` outcome, otherwise the lowest
+known confidence.
+
+## Repository layout
+
+```text
+backend/
+  orchestrator/
+    implementations/      orchestrator.py (local) and s3_orchestrator_v1-v4.py (routes)
+    tools/                Required-field checks and stage hand-off helpers
+  src/
+    case_intake/          Email parsing and extraction
+    document_screening/   LPA portal client, document selection and screening
+    spatial_screening/    GIS checks, IRZ clients and IRZ category answers
+    decision/             Checklist rules and the optional decision review
+    utilities/            LLM client, document parser, JSON parsing, S3 and HTTP helpers
+environment/
+  configs/                Pipeline settings
+  model_configs/          Model connection YAMLs (only the placeholders are tracked)
+  .env.example            Example local secrets file
+data/                     GIS layers, IRZ code table, LPA lookups and mock outputs
+frontend/app/             Streamlit reviewer app
+infra/                    Terraform for the reviewer app's AWS deployment
+pre_processing/           Offline script that builds clean consultation emails
+tests/                    Unit tests and evaluation scripts
+testing/                  Testing notes
+notebooks/                Local exploration and scoring notebooks (git-ignored)
+Dockerfile                Reviewer app image
+build_push_image_ecr.py   Builds and pushes the reviewer app image to ECR
+```
+
+Each stage folder under `backend/src/` has `implementations/` (runnable
+versions of the stage), `tools/` (helpers named by purpose) and, where an LLM is
+used, `prompts/` (versioned Markdown prompts).
+
+`data/emails/`, `data/runs/`, `data/temp/` and the OS Open Built Up Areas
+GeoPackage are git-ignored.
+
+## Getting started
+
+### Prerequisites
+
+- Python 3.12 (local development is pinned to 3.12.12 in `.python-version`)
+  and [uv](https://docs.astral.sh/uv/).
+- AWS credentials (for example an SSO profile) with Amazon Bedrock access to
+  the configured models and read/write access to an S3 bucket for run
+  artifacts. The default region is `eu-west-2`.
+- Permission to use the internal IRZ endpoint (`irz.geodata.org.uk`), which is
+  granted outside this project. Spatial screening cannot run without it.
+- The OS Open Built Up Areas GeoPackage at
+  `data/OS_Open_Built_Up_Areas_GeoPackage/os_open_built_up_areas.gpkg`,
+  downloaded from Ordnance Survey. The BMV land and protected landscape
+  geodatabases are already under `data/`.
+- Optional: LibreOffice (`soffice`) to convert DOC, DOCX and RTF email
+  attachments to PDF, and `antiword` for DOC text. Without LibreOffice, intake
+  falls back to text extraction with a warning.
+- Optional: [Ollama](https://ollama.com/) to run models locally.
+
+### Install
+
+From the repository root:
+
+```sh
+uv sync
+uvx pre-commit install
+```
+
+Behind TLS inspection, if `uv` fails with `UnknownIssuer`, add `--system-certs`
+(for example `uv --system-certs sync`).
+
+### Secret and PII pre-commit hook
 
 A [gitleaks](https://github.com/gitleaks/gitleaks) pre-commit hook blocks
 commits containing secrets or PII (email addresses, National Insurance numbers,
 UK phone numbers, credentials). Rules live in `.gitleaks.toml` and follow the
-Defra shared baseline in `DEFRA/ffc-shared-actions`. Install it once per clone:
-
-```sh
-uvx pre-commit install
-```
+Defra shared baseline in `DEFRA/ffc-shared-actions`. `uvx pre-commit install`
+installs it once per clone.
 
 If a global `core.hooksPath` is set, `pre-commit install` refuses; either unset
 it or install with `GIT_CONFIG_GLOBAL=/dev/null uvx pre-commit install` when the
@@ -26,38 +170,137 @@ Use example data (`@example.com`, `.test` domains, Ofcom drama numbers) in
 fixtures. Allowlist a confirmed false positive in `.gitleaks.toml` with a
 comment explaining why it is safe. Never bypass the hook with `--no-verify`.
 
-## Run a consultation
+### Configure models
 
-The API currently runs case intake, document screening, spatial screening, and
-the consultation decision in order. Case intake is a placeholder that passes
-the submitted JSON through.
-The configured required fields are in
-[orchestrator.yaml](environment/configs/orchestrator.yaml); the current intake
-requires Field objects for `lpa_reference_id` and `lpa_website`, plus the seven
-case-intake signals used by the decision stage.
+Model YAMLs in `environment/model_configs/` are git-ignored except the two
+placeholders, so create your own. The current
+[orchestrator.yaml](environment/configs/orchestrator.yaml) expects:
 
-Optional `model_configs` entries in [orchestrator.yaml](environment/configs/orchestrator.yaml)
-select separate model YAML files for `case_intake`, `document_screening`,
-`spatial_screening` and `decision` (used only by `s3_decision_v4`). `document_screening` may be one path or a mapping with
-`prioritization`, `pre_screening` and `screening` paths for the S3 document
-agent's three model calls; the standard API agent uses the `pre_screening` entry.
-Use absolute paths or paths relative to the repository root;
-`null` or omitted entries use the orchestrator's existing `model_config_path`.
-The local API receives case intake as input, and the decision stage is deterministic.
+| File | Used for |
+|---|---|
+| `bedrock-aws-nova-pro.yaml` | Case intake, decision review (`s3_v4`) |
+| `bedrock-aws-gemma-3-27b.yaml` | Document prioritization and pre-screening |
+| `bedrock-claude-sonnet-5.yaml` | Document consolidation, spatial screening |
 
-1. Install the project with Python 3.12.12 and `uv sync`.
-2. Edit one of the model templates in `environment/model_configs/` with a real
-   model ID and endpoint or AWS region. The tracked files ending in
-   `-placeholder.yaml` are examples and are not directly runnable.
-3. Set `AI_TRIAGE_MODEL_CONFIG` to the absolute path of that model config, then
-   start the API from the repository root:
+Copy [bedrock-placeholder.yaml](environment/model_configs/bedrock-placeholder.yaml)
+to each name and fill in a model or inference profile ID available in your
+account, or point `orchestrator.yaml` at your own files:
 
-```sh
-export AI_TRIAGE_MODEL_CONFIG="$PWD/environment/model_configs/your-model-config.yaml"
-uv run --python 3.12.12 uvicorn ai_triage.api:app --reload
+```yaml
+provider: bedrock
+api_style: converse
+model: <model-or-inference-profile-id>
+region: eu-west-2
+max_output_tokens: 1500
+max_attempts: 1
+# aws_profile: <aws-profile>
 ```
 
-4. Submit a case JSON object to `POST /consultations`, for example:
+| Field | Meaning |
+|---|---|
+| `provider` / `api_style` | `bedrock` / `converse` or `ollama` / `openai`. |
+| `model` | Bedrock model or inference profile ID, or Ollama model name. |
+| `region` | AWS region; required for Bedrock. |
+| `aws_profile` | Optional AWS profile; otherwise the default credential chain. |
+| `base_url` | Required for Ollama (including `/v1`); optional Bedrock runtime endpoint override. |
+| `api_key_env` | Environment variable holding the Ollama key; defaults to `OLLAMA_API_KEY`. |
+| `max_output_tokens` | Output token limit (default 1500); thinking may consume it. |
+| `connect_timeout_seconds` / `read_timeout_seconds` | Request timeouts (defaults 10 and 120). |
+| `max_attempts` | Total tries per call including the first (default 1, no retries). |
+| `thinking_level` | Optional `low`, `medium` or `high`; see [LLM client](#llm-client). |
+
+No credentials belong in model YAMLs. Bedrock uses the normal AWS credential
+chain. For Ollama, put the key in `environment/.env` (see
+[.env.example](environment/.env.example)); local `.env` files are git-ignored.
+
+### Pipeline settings
+
+| File | Controls |
+|---|---|
+| [orchestrator.yaml](environment/configs/orchestrator.yaml) | Model YAML per stage (`model_configs`) and fields checked between stages (`required_fields`). Paths are relative to the repository root. |
+| [document_screening.yaml](environment/configs/document_screening.yaml) | Download concurrency, documents always or never selected (regex rules), pre-screening batching, page images, default inferred site area, and LPA request pacing and retries. |
+| [spatial_screening.yaml](environment/configs/spatial_screening.yaml) | Human-review confidence threshold, urban built-up coverage threshold and IRZ request timeout. |
+
+`document_screening` in `model_configs` may be one path or a mapping with
+`prioritization`, `pre_screening` and `screening` paths. Omitted or `null`
+entries fall back to the `model_config_path` passed to the orchestrator.
+
+## Running a consultation
+
+### End to end from an email (S3 route)
+
+Run from the repository root, in a script or notebook using the project
+environment. This makes live calls to S3, Bedrock, the LPA portal and the IRZ
+service.
+
+```python
+import os
+
+from backend.orchestrator.implementations.s3_orchestrator_v4 import run_s3_consultation
+from backend.src.utilities.s3_utils import create_s3_client
+
+# Case intake creates its own S3 client, so set the profile for it too.
+os.environ["AWS_PROFILE"] = "my-profile"
+
+run = run_s3_consultation(
+    email_file_path="data/emails/necessary/123456/123456 clean.eml",
+    consultation_id="123456",
+    bucket="my-consultation-bucket",
+    prefix="consultations/123456/run-001",
+    s3_client=create_s3_client(region="eu-west-2", profile_name="my-profile"),
+)
+print(run["stage_outputs"]["decision"].get("classification"), run["errors"])
+```
+
+All S3 orchestrators have the same `run_s3_consultation` signature, so
+switching route is an import change. Optional arguments: `model_config_path`
+(fallback for stages missing from `orchestrator.yaml`), `intake_prompt_path`
+(overrides the route's intake prompt) and `implementation_config_path` (another
+`orchestrator.yaml`). A failure to save `run.json` is added to `errors` rather
+than raised.
+
+Use a unique prefix per run: existing objects with the same keys are
+overwritten. Outputs are stored as:
+
+```text
+<prefix>/case_intake/
+<prefix>/document_screening/        # documents, rendered pages, model responses and the result JSON
+<prefix>/spatial_screening/spatial_screening.json
+<prefix>/decision/decision.json
+<prefix>/run.json
+```
+
+Consultation documents and extracted evidence may contain personal data, so use
+an appropriately controlled bucket.
+
+Raw consultation mailboxes often hold several messages per consultation with
+nested attachments. [pre_processing/clean_consultation_emails.py](pre_processing/clean_consultation_emails.py)
+builds one clean `.eml` per consultation from the QC emails; see
+[pre_processing/README.md](pre_processing/README.md).
+
+### Local orchestrator
+
+The local orchestrator skips email intake: it takes case intake JSON, runs
+document screening (a single-call agent), spatial screening and the decision,
+and saves `run.json` to a local folder. It uses the model YAMLs in
+`orchestrator.yaml`, falling back to the path you pass.
+
+```python
+import json
+from pathlib import Path
+
+from backend.orchestrator.implementations.orchestrator import run_consultation
+
+case_data = json.loads(Path("case.json").read_text(encoding="utf-8"))
+run = run_consultation(
+    case_data,
+    "environment/model_configs/your-model-config.yaml",
+    "data/runs/example",
+)
+print(run["stage_outputs"]["decision"].get("classification"), run["errors"])
+```
+
+An example `case.json`:
 
 ```json
 {
@@ -87,34 +330,168 @@ uv run --python 3.12.12 uvicorn ai_triage.api:app --reload
 }
 ```
 
-The response includes a `run_id`, each stage's output, and any errors. A failed
-stage stops the flow and returns the completed outputs and error details so far.
-Retrieve a saved run with `GET /consultations/{run_id}`. Run records and stage
-files are written under `backend/data/runs/<run_id>/` by default.
+The case must contain Field objects for `lpa_reference_id` and `lpa_website`
+plus the seven case intake signals used by the decision (see `required_fields`
+in [orchestrator.yaml](environment/configs/orchestrator.yaml)).
 
-The decision stage applies the current consultation checklist and returns a
-`necessary` or `unnecessary` classification with its checklist evidence. This
-is a PoC decision aid; it does not send a response. Runs are synchronous and
-saved to the local filesystem, so this storage is not durable across ephemeral
-deployments.
-For container deployments, install current CA certificates in the image and
-add any organization-specific roots required to reach external planning sites.
+The returned run record has a `run_id`, each stage's output and any errors. A
+failed stage stops the flow and returns the completed outputs and error details
+so far.
 
-The current Python package layout is under `backend/`; stage-specific
-configuration is under `environment/configs/`, and model connection settings
-are under `environment/model_configs/`.
+## Routes and versions
 
-## Component references
+Each orchestrator is a route: a fixed combination of stage implementations and
+prompt versions. Existing routes are kept unchanged so results stay comparable.
 
-## Synchronous LLM client
+| Route | Orchestrator | Case intake | Document screening | Spatial screening | Decision |
+|---|---|---|---|---|---|
+| `s3_v1` (as at `1d73f70`) | [s3_orchestrator_v1](backend/orchestrator/implementations/s3_orchestrator_v1.py) | `s3_case_intake_v1` + `case_intake_extraction_v1` | `s3_document_screening_v2` + `prioritize_documents_v1`, `screen_documents_v1`, `consolidate_findings_v1` | `s3_spatial_screening_v1` + `answer_irz_category_v1` | `s3_decision_v1` |
+| `s3_v2` (1c-1e as flags, tightened prompts) | [s3_orchestrator_v2](backend/orchestrator/implementations/s3_orchestrator_v2.py) | `s3_case_intake_v1` + `case_intake_extraction_v2` | `s3_document_screening_v2` + `prioritize_documents_v1`, `screen_documents_v2`, `consolidate_findings_v1` | `s3_spatial_screening_v2` + `answer_irz_category_v2` | `s3_decision_v2` |
+| `s3_v3` (strategic solutions in 1k) | [s3_orchestrator_v3](backend/orchestrator/implementations/s3_orchestrator_v3.py) | as `s3_v2` | as `s3_v2` | `s3_spatial_screening_v3` + `answer_irz_category_v3` | `s3_decision_v3` |
+| `s3_v4` (decision reason and opinion) | [s3_orchestrator_v4](backend/orchestrator/implementations/s3_orchestrator_v4.py) | as `s3_v2` | as `s3_v2` | as `s3_v3` | `s3_decision_v4` + `review_decision_v1` |
 
-The [LLM client](backend/src/utilities/llm_client.py) supports:
+The local route ([orchestrator.py](backend/orchestrator/implementations/orchestrator.py)
+with `document_agent`, `irz_code_agent` and `decision_module`) is not versioned
+and uses the v2 prompts. Implementations with no route:
+`s3_document_screening_v1` (earlier S3 document agent without consolidation),
+and the local `prioritized_document_agent` and `spatial_agent`
+(`answer_irz_question_v1`).
 
-- **Ollama**, using its OpenAI-compatible Chat Completions endpoint.
-- **Amazon Bedrock**, using the `bedrock-runtime` Converse API.
+Naming convention:
 
-Install dependencies with `uv sync`. Run the following from the repository root,
-in a Python script or notebook using the project environment:
+- Orchestrators are `<storage>_orchestrator_v<N>.py` and stage implementations
+  are `<storage>_<stage>_v<N>.py`, with N in chronological order. All versions
+  of one storage and stage keep the same entry function. The module docstring
+  says what the version changes.
+- Prompts are `<name>_v<N>.md`. Never edit a prompt an existing route uses;
+  copy it to the next version.
+- Tools are named by purpose and are not versioned. Do not change behaviour an
+  existing route relies on; add a new function or file.
+- To try a change, add new versions of the stages it touches and a new
+  orchestrator version that wires them.
+
+## Evaluating accuracy
+
+"Performance" in this project means how accurately the `necessary` /
+`unnecessary` classification (and the checklist items behind it) matches
+historical caseworker outcomes.
+
+- [tests/backend/performance_testing.py](tests/backend/performance_testing.py)
+  runs an S3 route over `data/emails/<necessary|unnecessary>/<consultation_id>/*.eml`
+  and writes `data/end_to_end_results_<timestamp>.csv` with ground truth,
+  prediction, errors, `run_id` and the `yes` checklist items. Edit the constants
+  at the top (AWS profile, bucket, model config, emails folder) and the
+  orchestrator import to choose the route, then run
+  `uv run python tests/backend/performance_testing.py`. It makes live calls.
+- [tests/backend/rescore_decisions.py](tests/backend/rescore_decisions.py)
+  re-applies each decision implementation to downloaded `run.json` files,
+  without model or external calls:
+  `uv run python tests/backend/rescore_decisions.py <runs directory>`.
+- [tests/backend/replay_irz_answers.py](tests/backend/replay_irz_answers.py)
+  replays only the IRZ answer model call on stored runs to try another prompt
+  or model (see [Spatial screening](#spatial-screening)).
+- Local notebooks (for example `notebooks/scoring.ipynb`) compute accuracy,
+  precision, recall and a confusion matrix from the results CSVs.
+
+Findings so far are in [Testing Improvements.md](Testing%20Improvements.md)
+(failure causes by stage) and
+[testing/testing_considerations.md](testing/testing_considerations.md).
+
+## Reviewer app
+
+A Streamlit app in [frontend/app](frontend/app/app.py) for caseworkers to
+review the pipeline's results:
+
+- **Consultations:** a filterable list of consultations with their
+  recommendation or error.
+- **Consultation:** case details, a site map, LPA documents (short-lived S3
+  links), IRZ answers and the recommendation, plus a form to record whether the
+  reviewer agrees.
+- **Dashboard (admins only):** reviews compared with recommendations.
+
+The app reads a PostgreSQL database with three tables: `consultations` (one row
+per consultation, its `run.json` in a JSONB `run_json` column), `authentication`
+(username, scrypt password hash and `admin` or `user` role) and `reviews`
+(written by the app). Loading run records into `consultations` is not part of
+this repository.
+
+| Variable | Meaning |
+|---|---|
+| `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Database connection (required). |
+| `DB_PORT` | Defaults to `5432`. |
+| `DB_SSLMODE` | Defaults to `verify-full`. |
+| `PGSSLROOTCERT` | CA bundle; defaults to `certs/public_bundle_rds_eu-west-2.pem`. |
+
+Document links also need AWS credentials with read access to the run bucket.
+Run the app from its folder so its `.streamlit/config.toml` theme is used:
+
+```sh
+cd frontend/app
+uv run streamlit run app.py
+```
+
+It opens on <http://localhost:8501>.
+
+## Deployment
+
+Only the reviewer app is deployed; the pipeline runs from a developer machine.
+
+1. The [Dockerfile](Dockerfile) builds an image containing only `frontend/`
+   and the RDS CA bundle (no backend, data or model configs).
+2. `uv run python build_push_image_ecr.py` builds a `linux/amd64` image and
+   pushes it as `:latest` to the `ai-triage-container-repository` ECR
+   repository in `eu-west-2`. It needs Docker running and the AWS CLI, asks for
+   an AWS profile and refuses any account other than the expected one. Pushing
+   does not update running tasks; redeploy the ECS service.
+3. [infra/](infra/) (Terraform) deploys an internal ALB and NLB in front of an
+   ECS Fargate service running the image, an optional PostgreSQL RDS instance
+   for the app, CloudWatch logs and alarms with SNS alerts, and the adopted
+   legacy S3 bucket. Apply `infra/state-backend/` first (state bucket and
+   deployer role); `infra/` then uses that S3 backend. Copy
+   `terraform.tfvars.example` to `terraform.tfvars` (git-ignored) and fill in
+   the VPC, subnets, certificate and alert emails.
+
+## Tests
+
+Run from the repository root. Most tests mock external systems.
+
+```sh
+# One module
+uv run python -m unittest tests.backend.test_orchestrator -v
+
+# S3 implementations
+uv run python -m unittest discover -s tests/backend -p 'test_s3_*.py' -v
+
+# LPA client (offline by default)
+uv run python -m unittest tests.backend.test_lpa_client -v
+
+# Frontend
+uv run python -m unittest discover -s tests/frontend -v
+```
+
+Live polygon checks against real portals (East Devon `26/0652/FUL`,
+Southampton `25/01506/FUL`, Dacorum `26/01765/OUT`):
+
+```sh
+RUN_LPA_LIVE_TESTS=1 uv run python -m unittest tests.backend.test_lpa_client -k real_applications -v
+```
+
+These require a non-empty polygon from each portal; outages fail rather than
+skip. Some legacy tests may make real network calls, so check a test module
+before running it. `test_auth` and two `test_rds_utils` tests are currently out
+of date with the frontend code.
+
+## Component reference
+
+Details of the individual stages and shared utilities, for when you need to
+change or run them on their own.
+
+### LLM client
+
+The [LLM client](backend/src/utilities/llm_client.py) is shared by all stages.
+It supports Amazon Bedrock (Converse API) and Ollama (OpenAI-compatible Chat
+Completions endpoint), selected by the model YAML, so switching provider needs
+no code change.
 
 ```python
 from pathlib import Path
@@ -133,448 +510,242 @@ with LLMClient("environment/model_configs/ollama-placeholder.yaml") as client:
     print(answer)
 ```
 
-The example prompt is a starting point for experimentation, not a validated
-decision policy. Answers remain subject to caseworker review.
+The client keeps no chat history; prompt loading and output parsing stay with
+the caller. Pass local files with `attachments=[...]` to send them with the
+prompt in one request:
 
-### Model configuration
+- **Bedrock:** JPEG, PNG, GIF and WebP images, plus PDF, CSV, DOC, DOCX, XLS,
+  XLSX, HTML, TXT and Markdown documents, subject to the model's support.
+  Documents get neutral names (`Attachment 1`, ...) rather than their filenames.
+- **Ollama:** JPEG, PNG and WebP images only, with a vision-capable model.
+  Render PDFs to images first.
 
-Change the config contents or pass another config path to switch providers;
-the calling screening logic stays the same. Config and prompt paths are explicit:
-relative paths resolve against the current working directory. Prompt loading and
-templating stay with the caller; the client accepts text with optional local
-file attachments and keeps no chat history.
+`thinking_level` is only sent when set. On Bedrock it is for Claude models
+supporting adaptive thinking and effort; on Ollama it becomes
+`reasoning_effort`, which not every server or model honours.
 
-See the [Ollama template](environment/model_configs/ollama-placeholder.yaml) and
-[Bedrock template](environment/model_configs/bedrock-placeholder.yaml).
+Invalid settings, missing secrets, unsupported or unreadable attachments,
+empty, truncated or blocked responses all raise errors rather than returning a
+partial answer. Provider errors propagate unchanged.
 
-| Field                        | Meaning                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------ |
-| `provider` / `api_style` | Supported pairs: `ollama` / `openai`, `bedrock` / `converse`.                |
-| `model`                    | Ollama model name, or Bedrock model/inference profile ID.                            |
-| `base_url`                 | Required for Ollama, including `/v1`; optional Bedrock runtime endpoint override.  |
-| `api_key_env`              | Environment variable holding an Ollama endpoint key; defaults to `OLLAMA_API_KEY`. |
-| `region`                   | Required AWS region for Bedrock.                                                     |
-| `aws_profile`              | Optional AWS profile for Bedrock.                                                    |
-| `max_output_tokens`        | Positive output token limit; defaults to 1500. Thinking may consume this budget.     |
-| `thinking_level`           | Optional `low`, `medium`, or `high`; see limitations below.                    |
+For Ollama, start the server, pull the model named in the config (for example
+`ollama pull llama3.2`) and set `OLLAMA_API_KEY` in `environment/.env`. Any
+non-empty value works for a local unauthenticated server. The client loads
+`.env` from the folder above the model config; process environment variables
+take precedence.
 
-Unknown fields, invalid settings, and missing configured secrets raise errors.
-Provider SDK errors propagate with their original details. Empty responses,
-truncation, tool-call responses, and blocked responses raise errors rather than
-being returned as complete answers. Only final answer text is returned, not
-reasoning blocks.
+Model output is parsed with
+[llm_json_parser.py](backend/src/utilities/llm_json_parser.py), which accepts
+one enclosing Markdown JSON fence.
 
-### Optional attachments
+### Document parser
 
-Pass an ordered sequence of local file paths using `attachments`. Omitting it,
-passing `None`, or passing an empty list preserves text-only requests:
-
-```python
-with LLMClient("environment/model_configs/ollama-placeholder.yaml") as client:
-    answer = client.generate(
-        "Extract the requested facts from these pages.",
-        system_prompt=system_prompt,
-        attachments=[Path("page-1.png"), Path("page-2.jpg")],
-    )
-```
-
-- **Ollama:** JPEG (`.jpg`/`.jpeg`), PNG, and WebP images, sent as base64
-  image content through the OpenAI-compatible endpoint. Select a vision-capable
-  model such as Gemma 3 12B; the currently configured Llama 3.1 8B is text-only.
-  Raw PDFs are not supported here: the caller must render pages into images.
-- **Bedrock:** JPEG, PNG, GIF, and WebP images, plus PDF, CSV, DOC, DOCX, XLS,
-  XLSX, HTML, TXT, and Markdown documents, subject to the selected model's
-  support. Documents receive neutral names (`Attachment 1`, etc.) in input
-  order, rather than potentially instruction-bearing filenames. PDF document
-  citations are enabled to request visual PDF processing for compatible Claude
-  models. Answer text from citation blocks is returned, not citation metadata.
-
-All attachments accompany the prompt in a single request. Formats are selected
-from file suffixes, not content-signature checks. Unsupported formats, empty
-files, and unreadable files raise before sending the request; no files are
-silently skipped. Provider errors for model capabilities, context, payload size,
-or file/image-count limits propagate unchanged. The client does not estimate
-multimodal context usage, split requests, extract PDF text, or render PDF pages.
-Task prompts and any output parsing remain the caller's responsibility.
-
-The LLM client is shared by the screening stages. Existing model YAML fields,
-including `api_style` and `thinking_level`, are unchanged.
-
-### Ollama setup
-
-Start your Ollama server and pull the model named in the config, for example
-`ollama pull llama3.2`. The default URL is local to the machine running Python;
-change it for a remote server. Set `OLLAMA_API_KEY` in `environment/.env` (or
-set `api_key_env` to another variable name in your model config). For local
-unauthenticated Ollama, any non-empty value works; for a remote authenticated
-endpoint, use the key provided by that service. See
-`environment/.env.example` for the variable format.
-
-The OpenAI SDK requires a non-empty key even when the local Ollama server does
-not authenticate requests.
-
-### Bedrock setup
-
-Authenticate through your normal AWS credential chain (for example, an AWS
-profile configured through SSO, environment credentials, or an IAM role).
-Enable access to the target model and permissions for Bedrock inference.
-Edit `model` and `region` to match your account; the example is not guaranteed
-to be available in every region/account.
-
-Bedrock uses AWS authentication, not an Anthropic API key or an OpenAI endpoint.
-No credentials belong in model YAML. The LLM client loads `.env` from the
-directory above the model config; process environment variables take
-precedence. These local files are git-ignored. The LPA client reads its pacing
-settings from the tracked document-screening YAML described below.
-
-### Thinking controls
-
-If `thinking_level` is absent (or null), **no thinking parameters are sent**.
-This preserves the model/server default; it does not disable thinking.
-
-- **Ollama:** sends `reasoning_effort`. Use only with a server/model that supports
-  the requested levels. The bundled `llama3.2` example deliberately omits it.
-  Ollama support and interpretation vary by version/model; the client cannot
-  guarantee that a server honours this setting.
-- **Bedrock:** sends Claude-specific `thinking: {type: adaptive}` and
-  `output_config: {effort: <level>}` through `additionalModelRequestFields`.
-  This is only for Claude models supporting both adaptive thinking and effort.
-  Bedrock rejects unsupported combinations; the client does not approximate
-  levels with arbitrary token budgets. Other Converse models can be used with
-  the field omitted.
-
-Levels are not directly comparable across models. Fixed thinking budgets,
-explicit thinking-disable controls, other providers, streaming, and async
-requests are outside this initial implementation.
-
-Prompts stay under [spatial_screening/prompts](backend/src/spatial_screening/prompts/), not in
-environment configuration. The broader [proposed structure](structure.md)
-describes future stages; this implementation uses the current source layout.
-
-## PDF document preparation
-
-The [PDF parser](backend/src/utilities/document_parser.py) uses
-`pypdfium2` for PDF text extraction and page rendering, with Pillow for PNG
-encoding. It does not call an LLM, perform OCR, or orchestrate screening.
+The [document parser](backend/src/utilities/document_parser.py) extracts text
+from PDF, DOCX, XLSX, DOC (via `antiword`) and RTF files and renders PDF pages to PNG
+with `pypdfium2`. It does no OCR, so pages without embedded text (scans,
+drawings) only produce an image. It also converts DOC, DOCX and RTF to PDF with
+LibreOffice when available.
 
 ```python
 from backend.src.utilities.document_parser import parse_pdf
 
 pages = parse_pdf("application.pdf", "rendered-pages", dpi=150)
 for page in pages:
-  print(page.source_path, page.page_number, page.text, page.image_path)
-
-attachments = [page.image_path for page in pages]
+    print(page.page_number, page.text, page.image_path)
 ```
 
-Every page is returned in source order as a `ParsedPage` containing its absolute
-source path, one-based page number, extracted text, and absolute PNG path. Images
-are named `<source-stem>-page-0001.png`, etc. Source PDFs are not modified.
-Pages with no embedded text, including image-only scans, still produce an image
-and return an empty text string. Extraction does not reconstruct table layout or
-guarantee semantic reading order. Resolution defaults to 150 DPI and can be
-increased for small print or drawings, at the cost of image size and memory.
+Existing output images are never overwritten, so use a new output directory
+for each run. Missing, invalid or password-protected PDFs raise.
 
-Rendering is sequential, with PDF/page/bitmap resources released after use.
-Existing output files are never overwritten; use a new directory when rerunning
-or when processing different sources with the same filename stem. Missing,
-invalid, password-protected, or unreadable PDFs raise rather than being skipped.
-If processing fails partway through, previously written images remain on disk.
-Document selection, prompt assembly, attachment submission, and saving model
-results belong to the document agent below.
+### Case intake
 
-## Document screening
+[s3_case_intake_v1.py](backend/src/case_intake/implementations/s3_case_intake_v1.py)
+(`execute_case_intake_stage`) is used by every S3 route:
 
-The [original document-agent implementation](backend/src/document_screening/implementations/document_agent.py)
-resolves a consultation reference, runs the LPA client's retrieval flow, prepares
-PDF pages, and submits all evidence together through `LLMClient`. Select a
-vision-capable model in the model YAML before processing PDF page images or other
-images.
+1. [email_parser.py](backend/src/case_intake/tools/email_parser.py) parses the
+   `.eml` or `.msg`, including nested emails, and uploads the email and its
+   attachments to S3.
+2. [email_extractor.py](backend/src/case_intake/tools/email_extractor.py) sends
+   the email text plus PDF page text and images to one model call with the
+   route's `case_intake_extraction_v<N>.md` prompt. Attachments whose filenames
+   contain `checklist`, `response` or `annex` are skipped so that earlier
+   responses cannot leak into the result.
+3. [lpa_website_post_processing.py](backend/src/case_intake/tools/lpa_website_post_processing.py)
+   corrects the LPA website against
+   `data/lpa_websites_post_processing_lookup.xlsx` with a model call.
 
-### Council Request Pacing
+Each extracted field is a Field object (`value`, `status`, `confidence`,
+`reason`, `evidence`). `lpa_reference_id` and `lpa_website` must have status
+`stated`. A stated `consultation_date` (`YYYY-MM-DD`, `YYYY/MM/DD`,
+`DD/MM/YYYY` or `DD-MM-YYYY`) is passed on as `ignore_after`, so documents
+published after the consultation are ignored. Signals are `yes`, `no_signal` or
+`unclear`; the deciding checklist items accept only `yes` or `no_signal`, so an
+`unclear` deciding signal fails the decision stage.
 
-`PublicAccessClient` reads these settings from
-`environment/configs/document_screening.yaml` when created. Exported `LPA_*`
-process variables can override the YAML values; changing the YAML requires a new
-client instance.
+### Document screening
 
-```yaml
-lpa:
-  request_interval_seconds: 0
-  retry_increment_seconds: 0
-  max_retries: 0
-  max_wait_seconds: 60
-  refresh_session_on_429: true
-  session_refresh_wait_seconds: 60
-  max_session_refreshes: 3
-```
+Three implementations share the
+[LPA client](backend/src/document_screening/tools/lpa_client.py) and the same
+findings format:
 
-An initial interval of `0` or `None` disables routine waits. A retry increment
-of `0` disables increasing the interval, and `LPA_MAX_RETRIES=0` disables
-same-session retries. All three settings can be zero at once.
+| Implementation | Used by | Approach |
+|---|---|---|
+| [s3_document_screening_v2](backend/src/document_screening/implementations/s3_document_screening_v2.py) | All S3 routes | Rule and model prioritization, batched pre-screening, one consolidation call; artifacts stored in S3 |
+| [document_agent](backend/src/document_screening/implementations/document_agent.py) | Local orchestrator | Downloads every document and sends all text and page images in one call |
+| [prioritized_document_agent](backend/src/document_screening/implementations/prioritized_document_agent.py), [s3_document_screening_v1](backend/src/document_screening/implementations/s3_document_screening_v1.py) | No route | Earlier variants kept for comparison |
 
-With `LPA_REFRESH_SESSION_ON_429=true`, each 429 immediately triggers a session
-refresh instead of same-session retries. The client waits
-`LPA_SESSION_REFRESH_WAIT_SECONDS` before replacing the session. A longer valid
-`Retry-After` (seconds or HTTP date) takes precedence. The interval then resets
-to `LPA_REQUEST_INTERVAL_SECONDS`, and the first request in the new session has
-no additional pacing delay. Document downloads re-search the application when
-a reference is available and rediscover the failed document by ID. Metadata
-requests are retried with the fresh session as well.
+**LPA retrieval.** `PublicAccessClient` supports Idox Public Access portals
+only. It searches for the reference (simple search, then Advanced Search),
+reads the summary, further information and document list, and fetches the site
+polygon (ArcGIS layer, then WFS). A results list instead of a single
+application, or a missing documents table, raises. Documents published after
+`ignore_after` are dropped; same-day and undated documents are kept.
 
-The allowance is no longer shared across an application: each document or
-metadata request can recover independently. `LPA_MAX_SESSION_REFRESHES` caps
-consecutive refreshes for a failing operation (default 3); this separate guard
-prevents endless recovery when the site remains blocked. Zero disables these
-refresh attempts. Logs record refresh attempts and recovered downloads.
+**S3 pipeline** (`run_s3_document_screening`):
 
-With session refresh disabled, the previous same-session retry approach remains
-available: without a usable `Retry-After`, the interval increases by
-`LPA_RETRY_INCREMENT_SECONDS` on each 429. Three retries mean four attempts.
-Invalid headers warn and fall back to the configured wait for the selected mode.
-Any required wait greater than `LPA_MAX_WAIT_SECONDS` raises an HTTP error rather
-than shortening a server-requested cooldown. Other HTTP failures remain fatal
-apart from the separate one-time document 404 rediscovery. The original
-implementation downloads sequentially; prioritized screening uses its configured
-global concurrency limit. Neither path adds resumability or resets server-side
-rate limits.
-
-```python
-from datetime import date
-
-from backend.src.document_screening.implementations.document_agent import run_document_screening
-
-result = run_document_screening(
-  reference="25/03341/CDPN",
-  base_url="https://planningapps.sheffield.gov.uk/online-applications/",
-  model_config_path="environment/model_configs/gemma3-12b.yaml",
-  output_directory="data/temp/25-03341-CDPN",
-  context_limit=32768,
-  ignore_after=date(2026, 10, 21),
-)
-print(result["final_output"])
-```
-
-`output_directory` is the case directory itself, not a parent directory for all
-cases. Downloads and the LPA metadata manifest are saved there. PDFs are rendered
-under `rendered-pages`; both extracted text and page images are sent to the model.
-`ignore_after` is optional; when set, documents published after that date are
-excluded, while documents published on the date are included. Documents with
-missing or unrecognized publication dates are retained with a warning.
-Other files are passed directly as attachments, subject to the selected provider
-and model's supported inputs. No documents/pages are silently dropped, no
-automatic splitting or model retries are added, and all evidence uses one model
-call. Council HTTP requests use the bounded 429 retries described above.
-
-The default [screening prompt](backend/src/document_screening/prompts/screen_documents_v2.md)
-requests a JSON object of development and environmental evidence with source
-references rather than a final consultation decision. Pass `prompt_path` to use
-another prompt, or edit the default file. The agent parses the response as JSON
-and merges its top-level keys with the LPA metadata. Invalid JSON or overlapping
-top-level keys raise an error instead of silently dropping or overwriting data.
-One enclosing Markdown JSON fence is accepted. The agent checks the expected
-top-level sections and their basic container types, but does not validate every
-finding field. Invalid responses are saved as
-`<application-key>-document-screening-response.txt`; they are not automatically
-repaired or retried.
-
-### Prioritized document screening
-
-The separate [prioritized implementation](backend/src/document_screening/implementations/prioritized_document_agent.py)
-retrieves and saves application metadata first, asks the model to rank each
-document, downloads selected documents concurrently, then extracts and screens
-only successful downloads. The ranking prompt is
-[prioritize_documents_v1.md](backend/src/document_screening/prompts/prioritize_documents_v1.md).
-Model or invalid-ranking failures raise before downloading. Uncertain rankings
-are forced to `must`. Per-document download failures warn and are recorded in
-metadata as `downloaded: false` with a `download_error`; they do not stop other
-downloads.
-
-The implementation settings are in
-[document_screening.yaml](environment/configs/document_screening.yaml). The global
-`max_concurrent_downloads` limits simultaneous downloads, and `include_maybe`
-controls whether `maybe` records are selected (default `false`). `ignore_after`
-is optional and accepts a YAML date or `YYYY-MM-DD` string; later documents are
-excluded, while same-day documents are included. Documents with missing or
-unrecognized dates are retained with a warning.
-
-```python
-from backend.src.document_screening.implementations.prioritized_document_agent import (
-  run_prioritized_document_screening,
-)
-
-result = run_prioritized_document_screening(
-  reference="25/03341/CDPN",
-  base_url="https://planningapps.sheffield.gov.uk/online-applications/",
-  model_config_path="environment/model_configs/gemma3-12b.yaml",
-  output_directory="data/temp/25-03341-CDPN-prioritized",
-)
-```
-
-The prioritized run saves a distinct run record and final output so it can be
-compared with the original implementation. Both final outputs use the same
-document-findings contract.
-
-The returned dictionary retains the original LPA `metadata`, parsed
-`document_findings`, and combined `final_output`, along with source-document IDs,
-one-based page/attachment mappings, raw model response text, provider/model, and
-the prompt path. The run record is saved as
-`<application-key>-prioritized-document-screening.json`; the merged stage handoff
-is saved separately as `<application-key>-prioritized-final-output.json`.
-Existing outputs are not overwritten; use a fresh directory for a new run.
-Failures propagate and leave earlier files available for inspection.
-
-`dpi` defaults to 150 for PDF rendering. Optional `context_limit` should match the
-configured model runtime context, not merely its advertised maximum. A warning
-is emitted when the rough text estimate (one token per four characters) plus the
-reserved output budget reaches 80% of that limit. This estimate excludes images
-and document attachments and can underestimate actual usage. It is not a full
-multimodal context check. Provider context, image-count, and payload-size errors
-still propagate; no oversized request is silently truncated by the agent.
-
-### S3 document screening
-
-The standalone [S3 implementation](backend/src/document_screening/implementations/s3_document_screening_v2.py)
-prioritizes documents, then screens them in two model passes and stores its
-generated artifacts in S3. It does not change the document screening selected by
-the API orchestrator.
-
-1. **Prioritization** ranks the document list from metadata.
-2. **Pre-screening** sends fixed-size batches of downloaded documents, each with
-   the [extraction prompt](backend/src/document_screening/prompts/screen_documents_v2.md),
-   in concurrent calls. Their outputs are not validated.
-3. **Screening** sends every batch output to the
-   [consolidation prompt](backend/src/document_screening/prompts/consolidate_findings_v1.md),
-   whose output is validated and merged as the final findings.
-
-`pre_screening_batch_size`, `max_pre_screening_batch_characters` and
-`max_concurrent_pre_screening_calls` in
-[document_screening.yaml](environment/configs/document_screening.yaml) control
-batching: a batch closes at the document limit or before exceeding the character
-limit. A larger document is split (by pages, text, sheets or cells) into separate
-batches, halving again until every part fits or cannot be split further.
-`clean_document_text`
-collapses whitespace, shortens separator runs and drops repeated PDF page
-headers/footers before text is sent. A failed batch stops the stage; retries are only the model config's
-`max_attempts`. The limit counts characters, not tokens, so a part can still
-exceed a model's context.
-
-Before ranking, `must_document_patterns` (matched against each document's type and
-description) and `skip_document_type_patterns` (matched against its type) in the
-same file assign `must` or `skip` without the model; must wins when both match.
-Text is lower-cased and punctuation becomes spaces before matching. Matched
-documents are recorded with `priority_source: "rule"` and the rule in their
-reason. The remaining documents are sent to the ranking model as `1..N` and mapped
-back to their LPA IDs. Missing, repeated or invented IDs in the ranking become
-`prioritization_warnings` in the metadata rather than errors, as does every
-document matching a skip rule.
+1. Regex rules in
+   [document_screening.yaml](environment/configs/document_screening.yaml) mark
+   documents `must` (`must_document_patterns`, matched on type and description)
+   or `skip` (`skip_document_type_patterns`, matched on type); `must` wins.
+2. A model ranks the remaining documents with
+   [prioritize_documents_v1.md](backend/src/document_screening/prompts/prioritize_documents_v1.md)
+   (at most 10 `must`). Missing, repeated or invented IDs in the ranking become
+   `prioritization_warnings` rather than errors.
+3. `must` documents (and `maybe` documents if `include_maybe`) are downloaded,
+   `max_concurrent_downloads` at a time.
+4. Text is extracted and cleaned. Page images are only sent when
+   `include_attachments` is true (currently false), so drawings and scanned
+   pages are not seen by the model; this is recorded as a warning.
+5. Documents are grouped into batches (`pre_screening_batch_size`,
+   `max_pre_screening_batch_characters`; larger documents are split) and
+   pre-screened concurrently with `screen_documents_v<N>.md`. These outputs
+   are stored but not validated.
+6. One consolidation call
+   ([consolidate_findings_v1.md](backend/src/document_screening/prompts/consolidate_findings_v1.md))
+   merges the batch outputs into validated findings.
 
 ```python
 from backend.src.document_screening.implementations.s3_document_screening_v2 import (
-  run_s3_document_screening,
+    run_s3_document_screening,
 )
 from backend.src.utilities.s3_utils import create_s3_client
 
 result = run_s3_document_screening(
-  reference="25/03341/CDPN",
-  base_url="https://planningapps.sheffield.gov.uk/online-applications/",
-  # Or one path for all three calls.
-  model_configs={
-    "prioritization": "environment/model_configs/gemma3-12b.yaml",
-    "pre_screening": "environment/model_configs/gemma3-12b.yaml",
-    "screening": "environment/model_configs/gemma3-12b.yaml",
-  },
-  bucket="my-consultation-bucket",
-  prefix="consultations/example/run-001",
-  s3_client=create_s3_client(region="eu-west-2", profile_name="my-profile"),
+    "25/03341/CDPN",
+    "https://planningapps.sheffield.gov.uk/online-applications/",
+    # One path for all three calls, or a prioritization/pre_screening/screening mapping.
+    "environment/model_configs/your-model-config.yaml",
+    bucket="my-consultation-bucket",
+    prefix="consultations/example/run-001/document_screening",
+    s3_client=create_s3_client(region="eu-west-2", profile_name="my-profile"),
 )
 print(result["final_output"])
-print(result["storage"]["objects"])
 ```
 
-The S3 client is optional; when omitted, it uses the default AWS credential chain
-and `eu-west-2`. The caller needs permission to write objects to the chosen bucket.
-Choose a unique, non-empty prefix per run: existing objects with the same keys
-are overwritten, and a reused prefix can also retain stale objects from earlier
-runs. S3 bucket versioning, if enabled, is independent of this implementation.
+**Output.** `final_output` is the LPA metadata merged with the findings and a
+standard `polygon` object; it is the only part passed to spatial screening.
+The findings cover consultation-type signals, location, site and surroundings,
+scale and type of development (13 fields mirroring the IRZ development types),
+agricultural land, assessments, limitations and notes. Validation is strict
+only for the three signals the decision uses (amendment and the two
+minerals/waste signals); other gaps are recorded in `screening_completeness`.
+The rest of the result (sources, prioritization, pre-screening, models, token
+usage) is run provenance.
 
-Under the prefix, the implementation stores the metadata JSON, successfully
-downloaded documents, `rendered-pages/` images, the raw prioritization response, `pre-screening/` batch responses, the full prioritized run record,
-and the final-output JSON. Relative `saved_as` names in the metadata and sources
-are relative to that prefix. The returned `storage.objects` maps each relative
-artifact path to its bucket, key, S3 URI and version; the persisted run record
-retains the screening result without that storage mapping. Prompt and config paths
-are recorded as local provenance, not uploaded files.
+**Polygon inference.** When the portal has no polygon, a square is centred on
+stated medium- or high-confidence British National Grid coordinates, sized from
+a stated site area (confidence medium) or `default_polygon_area_square_metres`
+(confidence low). Addresses are not geocoded.
 
-Processing still requires temporary local disk for downloads and rendered pages.
-Files are uploaded after screening, one at a time; each is read into memory for
-upload. If screening fails, already generated files, including an invalid model
-response where available, are uploaded on a best-effort basis before temporary
-cleanup. Upload errors are reported, and partially uploaded objects may remain;
-there is no rollback or automatic retry of the run. Documents and extracted
-evidence may contain sensitive information, so use an appropriately controlled
-bucket and retention policy.
+**Storage.** Under the prefix the stage stores the metadata, downloaded
+documents, rendered pages, model responses, the run record and the final
+output; `result["storage"]["objects"]` maps each artifact to its S3 location.
+Processing uses temporary local disk. If screening fails, files generated so
+far are uploaded on a best-effort basis; there is no rollback.
 
-### S3 spatial screening
+**Council request pacing.** The `lpa` section of `document_screening.yaml`
+controls how the client paces requests to council websites. Exported
+`LPA_<SETTING>` environment variables (for example `LPA_MAX_RETRIES`) override
+it.
 
-[s3_spatial_screening_v2.py](backend/src/spatial_screening/implementations/s3_spatial_screening_v2.py)
-performs the same IRZ spatial screening sequence as the local
-[IRZ code agent](backend/src/spatial_screening/implementations/irz_code_agent.py)
-and stores the complete result in S3.
+| Setting | Meaning |
+|---|---|
+| `request_interval_seconds` | Minimum gap between requests; `0` disables it. |
+| `refresh_session_on_429` | On HTTP 429, wait `session_refresh_wait_seconds` (or a longer `Retry-After`), start a new session and retry, up to `max_session_refreshes` times. |
+| `max_retries`, `retry_increment_seconds` | Same-session retries used when session refresh is off; the wait grows by the increment on each 429. |
+| `max_wait_seconds` | A required wait longer than this raises instead of waiting. |
 
-Both send the IRZ categories, the consultation context, the site's settlement type and
-its best and most versatile land overlap to the model with
-[answer_irz_category_v2.md](backend/src/spatial_screening/prompts/answer_irz_category_v2.md).
-[s3_spatial_screening_v1.py](backend/src/spatial_screening/implementations/s3_spatial_screening_v1.py)
-is the version as at commit `1d73f70` (prompt v1, no land overlap in the model context).
-[s3_spatial_screening_v3.py](backend/src/spatial_screening/implementations/s3_spatial_screening_v3.py)
-uses [answer_irz_category_v3.md](backend/src/spatial_screening/prompts/answer_irz_category_v3.md),
-which also sends the site's strategic solutions (`gis_ref` and `guidance`) and asks the model whether
-each one applies. Its result adds `strategic_solution_answers`, and low-confidence answers also set
-`human_review_required`.
+Other HTTP errors are fatal, apart from one re-discovery attempt for a
+document that returns 404.
 
-To try a prompt or model on stored runs without the IRZ endpoint, LPA or document calls, download
-the `run.json` files and run
-`uv run python tests/backend/replay_irz_answers.py <runs directory> <output directory> [--model-config <yaml>] [--route s3_v2|s3_v3]`.
-This makes one live model call per run and scores the new answers with that route's decision rules.
+### Spatial screening
+
+Spatial screening takes the site polygon from document screening and:
+
+1. Runs local GIS checks ([geospatial.py](backend/src/spatial_screening/tools/geospatial.py)):
+   urban or rural from OS Open Built Up Areas coverage against
+   `urban_built_up_coverage_threshold_percent`; overlap in hectares with BMV
+   land (features with `CAT2` 1, 2 or 3); and intersection with protected
+   landscape IRZs. Touching a boundary can give `intersects: true` with 0 ha.
+2. Sends the polygon to the internal IRZ endpoint
+   ([internal_irz_client.py](backend/src/spatial_screening/tools/internal_irz_client.py))
+   and maps the returned 13-digit IRZ codes through
+   [irz_code_table.csv](data/irz_code_table.csv). For each of the 13
+   development categories the model is offered the lowest non-zero option
+   across the returned codes, or `0` (not applicable). All-zero IRZ records are
+   matched to the strategic solution paragraphs in `data/ss_paragraphs.jsonl`.
+3. Makes one model call with the categories, the full case intake, the
+   document `final_output`, the settlement type and the BMV overlap, and
+   strictly validates the answers. Low-confidence answers or incomplete
+   development fields set `human_review_required`.
+
+| Implementation | Used by | Prompt |
+|---|---|---|
+| [irz_code_agent](backend/src/spatial_screening/implementations/irz_code_agent.py) | Local orchestrator | `answer_irz_category_v2` |
+| [s3_spatial_screening_v1](backend/src/spatial_screening/implementations/s3_spatial_screening_v1.py) | `s3_v1` | `answer_irz_category_v1` (no BMV overlap in the context) |
+| [s3_spatial_screening_v2](backend/src/spatial_screening/implementations/s3_spatial_screening_v2.py) | `s3_v2` | `answer_irz_category_v2` |
+| [s3_spatial_screening_v3](backend/src/spatial_screening/implementations/s3_spatial_screening_v3.py) | `s3_v3`, `s3_v4` | `answer_irz_category_v3`: also asks whether each strategic solution applies (`strategic_solution_answers`) |
+| [spatial_agent](backend/src/spatial_screening/implementations/spatial_agent.py) | No route | Older variant that scrapes IRZ questions |
+
+The S3 versions write `<prefix>/spatial_screening.json`; if screening fails,
+nothing is uploaded. `external_irz_client.py` (public IRZ OGC API) and
+`internal_irz_client_wms.py` are alternative clients not used by any
+implementation.
 
 ```python
-from backend.src.spatial_screening.implementations.s3_spatial_screening_v2 import (
-  run_s3_spatial_screening,
+from backend.src.spatial_screening.implementations.s3_spatial_screening_v3 import (
+    run_s3_spatial_screening,
 )
-from backend.src.utilities.s3_utils import create_s3_client
 
 result = run_s3_spatial_screening(
-  polygon=polygon,
-  context=context,
-  model_config_path="/absolute/path/to/model.yaml",
-  bucket="my-consultation-bucket",
-  prefix="consultations/example/run-001",
-  s3_client=create_s3_client(region="eu-west-2", profile_name="my-profile"),
+    polygon,
+    {"case_data": case_intake, "document_screening": document_final_output},
+    "/absolute/path/to/model.yaml",
+    bucket="my-consultation-bucket",
+    prefix="consultations/example/run-001/spatial_screening",
 )
-print(result["human_review_required"])
-print(result["storage"]["s3_uri"])
+print(result["answers"], result["human_review_required"])
 ```
 
-The S3 client is optional; when omitted, it uses the default AWS credential chain
-and `eu-west-2`. The result is written to `<prefix>/spatial_screening.json` without
-its `storage` entry, and the returned `storage` gives the bucket, key, version and
-S3 URI. Existing objects at that key are overwritten, so use a unique prefix per run.
+To try a prompt or model on stored runs without the IRZ endpoint, LPA or
+document calls, download the `run.json` files and run:
 
-Only the result is stored in S3. The local GIS layers and reference files under
-`data/` are still required, as is access to the internal IRZ endpoint. The
-context, polygon and model configuration remain caller inputs. If screening fails,
-nothing is uploaded; if the upload fails, a `RuntimeError` names the destination
-and chains the original cause.
+```sh
+uv run python tests/backend/replay_irz_answers.py <runs directory> <output directory> [--model-config <yaml>] [--route s3_v2|s3_v3]
+```
 
-### S3 decision
+This makes one live model call per run and scores the new answers with that
+route's decision rules.
 
-The S3 decision implementations write `<prefix>/decision.json` to S3. Their inputs are the stage
-outputs passed by the caller, and the classification rules are deterministic.
+### Decision
 
-- [s3_decision_v1.py](backend/src/decision/implementations/s3_decision_v1.py): the rules of the
-  [decision module](backend/src/decision/implementations/decision_module.py); every checklist item
-  1b-1k decides the classification.
+The decision rules are deterministic (see [Decision checklist](#decision-checklist)).
+The S3 versions write `<prefix>/decision.json`.
+
+- [decision_module.py](backend/src/decision/implementations/decision_module.py)
+  (local orchestrator) and [s3_decision_v1.py](backend/src/decision/implementations/s3_decision_v1.py):
+  every checklist item 1b-1k decides the classification
+  ([decision.py](backend/src/decision/tools/decision.py)).
 - [s3_decision_v2.py](backend/src/decision/implementations/s3_decision_v2.py): amendment (1c),
   conditions (1d) and pre-application (1e) are returned under `flags` and do not affect
   `classification` or `confidence`. Flags also accept an `unclear` signal.
@@ -592,102 +763,11 @@ outputs passed by the caller, and the classification rules are deterministic.
   stored. The model is set by `model_configs.decision` in
   [orchestrator.yaml](environment/configs/orchestrator.yaml).
 
-In every version, the 1j and 1k reason lines name each IRZ category or strategic solution with its
-value (or whether it applies), option text and confidence, and their evidence entries carry a
-`finding` label naming the category or strategic solution. This output-only change to the shared
-decision tools applies to all routes; answers and classifications are unchanged.
+In every version, the 1j and 1k reasons name each IRZ category or strategic
+solution with its value, option text and confidence, and their evidence
+entries carry a `finding` label. Evidence otherwise keeps the shape of the
+stage it came from.
 
-To compare the decision implementations on stored runs without model or external calls, download
-the `run.json` files and run `uv run python tests/backend/rescore_decisions.py <runs directory>`.
-v3 is included when every run has strategic-solution answers.
-
-```python
-from backend.src.decision.implementations.s3_decision_v2 import run_s3_decision
-
-result = run_s3_decision(
-  stage_outputs,
-  bucket="my-bucket",
-  prefix="consultations/26-00123/decision",
-)
-```
-
-### Orchestrators and routes
-
-Each orchestrator is a route: a fixed combination of stage implementations and prompt versions.
-Orchestrators run the stages in sequence and stop on the first stage error. They return a run
-record with `run_id`, `consultation_id`, `stage_outputs` and `errors`. A failure to save the run is
-added to `errors` and does not raise.
-
-- [Local orchestrator](backend/orchestrator/implementations/orchestrator.py) (API):
-  `run_consultation(case_data, model_config_path, output_directory)` accepts the case intake output
-  directly, runs document screening, spatial screening and decision, and saves `run.json` to
-  `output_directory`.
-- S3 orchestrators: `run_s3_consultation(...)` runs case intake from an email file, then the three
-  later stages, and saves each stage under its own prefix and the run record as `<prefix>/run.json`.
-  Each version passes its own prompt versions; `intake_prompt_path` is optional and overrides the
-  route's intake prompt.
-
-| Route | Orchestrator | Case intake | Document screening | Spatial screening | Decision |
-|---|---|---|---|---|---|
-| `s3_v1` (as at `1d73f70`) | [s3_orchestrator_v1](backend/orchestrator/implementations/s3_orchestrator_v1.py) | `s3_case_intake_v1` + `case_intake_extraction_v1` | `s3_document_screening_v2` + `prioritize_documents_v1`, `screen_documents_v1`, `consolidate_findings_v1` | `s3_spatial_screening_v1` + `answer_irz_category_v1` | `s3_decision_v1` |
-| `s3_v2` (1c-1e as flags, tightened prompts) | [s3_orchestrator_v2](backend/orchestrator/implementations/s3_orchestrator_v2.py) | `s3_case_intake_v1` + `case_intake_extraction_v2` | `s3_document_screening_v2` + `prioritize_documents_v1`, `screen_documents_v2`, `consolidate_findings_v1` | `s3_spatial_screening_v2` + `answer_irz_category_v2` | `s3_decision_v2` |
-| `s3_v3` (strategic solutions in 1k) | [s3_orchestrator_v3](backend/orchestrator/implementations/s3_orchestrator_v3.py) | as `s3_v2` | as `s3_v2` | `s3_spatial_screening_v3` + `answer_irz_category_v3` | `s3_decision_v3` |
-| `s3_v4` (decision reason and opinion) | [s3_orchestrator_v4](backend/orchestrator/implementations/s3_orchestrator_v4.py) | as `s3_v2` | as `s3_v2` | as `s3_v3` | `s3_decision_v4` + `review_decision_v1` |
-
-Implementations with no route: `s3_document_screening_v1` (earlier S3 document agent without
-consolidation), and the local `prioritized_document_agent` and `spatial_agent`
-(`answer_irz_question_v1`).
-
-Naming convention:
-
-- Orchestrators are `<storage>_orchestrator_v<N>.py` and stage implementations are
-  `<storage>_<stage>_v<N>.py`, with N in chronological order. All versions of one storage and stage
-  keep the same entry function, so switching is an import change. The module docstring says what
-  the version changes.
-- Prompts are `<name>_v<N>.md`. A prompt used by an existing route is not edited; copy it to the
-  next version.
-- Tools are named by purpose and are not versioned. Do not change the behaviour of a tool an
-  existing route uses; add a new function or file.
-- To try a change, add new versions of the stages it touches and a new orchestrator version that
-  wires them, leaving existing routes unchanged.
-
-S3 layout for the S3 orchestrator:
-
-```text
-<prefix>/case_intake/
-<prefix>/document_screening/        # artifacts named per application, plus the result JSON
-<prefix>/spatial_screening/spatial_screening.json
-<prefix>/decision/decision.json
-<prefix>/run.json
-```
-
-Shared helpers for each module live in its `tools/` folder. Case intake uses its own
-S3 client, so the `s3_client` passed to `run_s3_consultation` is not used for intake.
-
-## Tests
-
-Run commands from the repository root.
-
-Backend orchestration tests:
-`uv run python -m unittest discover -s tests/backend -p test_orchestrator.py -v`
-
-Backend S3 tests:
-`uv run python -m unittest discover -s tests/backend -p 'test_s3_*.py' -v`
-
-LPA client tests (offline by default):
-`uv run python -m unittest discover -s tests/backend -p test_lpa_client.py -v`
-
-Live polygon checks for East Devon `26/0652/FUL`, Southampton `25/01506/FUL`, and
-Dacorum `26/01765/OUT`:
-`RUN_LPA_LIVE_TESTS=1 uv run python -m unittest discover -s tests/backend -p test_lpa_client.py -k real_applications -v`
-
-The live checks search the actual portals and require a non-empty polygon in the
-existing coordinate-list format. They do not download documents, call models, or
-infer polygons. Portal outages and access restrictions fail the checks rather
-than being skipped. Add `--system-certs` after `uv` if required by your environment.
-
-Frontend tests:
-`uv run python -m unittest discover -s tests/frontend -v`
-
-Some legacy integration tests may require additional setup; avoid running them
-against live services unintentionally.
+To compare the decision implementations on stored runs without model or
+external calls, run `uv run python tests/backend/rescore_decisions.py <runs directory>`.
+v3 is included when every run has strategic solution answers.
