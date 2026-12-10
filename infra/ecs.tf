@@ -120,7 +120,7 @@ resource "aws_ecs_service" "ui" {
   }
 
   depends_on = [
-    aws_lb_listener.http,
+    aws_lb_listener.https,
     aws_iam_role_policy_attachment.ui_execution_ecs,
     aws_iam_role_policy.ui_execution_db_secret,
     aws_iam_role_policy_attachment.ui_task_bedrock,
