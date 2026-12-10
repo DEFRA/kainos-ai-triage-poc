@@ -107,5 +107,5 @@ resource "aws_iam_group_membership" "db_developers" {
 
   name  = "ne-triage-poc-db-developers"
   group = aws_iam_group.db_developers[0].name
-  users = ["josh-iam-dev", "yazan-iam-dev"]
+  users = ["josh-iam-dev"]
 }

@@ -58,7 +58,7 @@ resource "aws_vpc_security_group_ingress_rule" "frontend_rds_from_defra_laptops"
   from_port         = 5432
   to_port           = 5432
   ip_protocol       = "tcp"
-  description       = "PostgreSQL from Defra laptops (CCoE-supplied range)"
+  description       = "PostgreSQL from Defra OpenVPN (CCoE-supplied range)"
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ui_from_alb" {
