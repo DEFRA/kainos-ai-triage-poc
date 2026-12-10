@@ -228,9 +228,14 @@ def deterministic_post_processing_lpa_website(
             normalised_name = _normalise_lpa_name(name)
             name_matches = [
                 row for row in mapping
+                #if normalised_name in {
+                    #_normalise_lpa_name(row["lpa_name"]),
+                    #_normalise_lpa_name(row["assigned_current_lpa_name"]),
+                #}
+                # 'lpa_websites_post_processing_lookup.xlsx' has been modified to normalise LPA names to an extent anyway so turning off '_normalise_lpa_name()'
                 if normalised_name in {
-                    _normalise_lpa_name(row["lpa_name"]),
-                    _normalise_lpa_name(row["assigned_current_lpa_name"]),
+                    row["lpa_name"],
+                    row["assigned_current_lpa_name"],
                 }
             ]
 
