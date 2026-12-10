@@ -46,7 +46,8 @@ resource "aws_db_instance" "frontend" {
   }
 }
 
-# Next rotation falls after the mid-December 2026 decommission; do not rotate on apply.
+# PoC runs to end of January 2027, so rotations (next 26 Dec 2026) happen while live:
+# restart the ECS service afterwards. Do not rotate on apply.
 resource "aws_secretsmanager_secret_rotation" "frontend_rds_master" {
   count = var.enable_frontend_rds ? 1 : 0
 
