@@ -25,11 +25,6 @@ resource "aws_iam_role_policy_attachment" "ui_execution_ecs" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
-resource "aws_iam_role_policy_attachment" "ui_execution_logs" {
-  role       = aws_iam_role.ui_execution.name
-  policy_arn = "arn:aws:iam::aws:policy/CloudWatchLogsFullAccess"
-}
-
 resource "aws_iam_role" "ui_task" {
   name               = "ne-triage-poc-ui-task"
   description        = "UI task role with temporary permissions matching the existing application role."
