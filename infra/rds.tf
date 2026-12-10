@@ -28,10 +28,13 @@ resource "aws_db_instance" "frontend" {
   username                    = "dbadmin"
   manage_master_user_password = true
   backup_retention_period     = 7
-  copy_tags_to_snapshot       = true
-  deletion_protection         = true
-  skip_final_snapshot         = false
-  final_snapshot_identifier   = "ai-triage-rds-db-frontend-final-${formatdate("YYYYMMDDhhmmss", timestamp())}"
+  # Pinned to the AWS-assigned windows (UTC) so they stay clear of the 03:00 secret rotation.
+  backup_window             = "01:11-01:41"
+  maintenance_window        = "tue:01:56-tue:02:26"
+  copy_tags_to_snapshot     = true
+  deletion_protection       = true
+  skip_final_snapshot       = false
+  final_snapshot_identifier = "ai-triage-rds-db-frontend-final-${formatdate("YYYYMMDDhhmmss", timestamp())}"
 
   lifecycle {
     prevent_destroy = true
@@ -46,8 +49,8 @@ resource "aws_db_instance" "frontend" {
   }
 }
 
-# PoC runs to end of January 2027, so rotations (next 26 Dec 2026) happen while live:
-# restart the ECS service afterwards. Do not rotate on apply.
+# Rotates monthly on the 9th, 03:00-04:00 UTC, clear of backup and maintenance windows.
+# rotation_restart.tf restarts the UI service afterwards. Do not rotate on apply.
 resource "aws_secretsmanager_secret_rotation" "frontend_rds_master" {
   count = var.enable_frontend_rds ? 1 : 0
 
@@ -55,6 +58,7 @@ resource "aws_secretsmanager_secret_rotation" "frontend_rds_master" {
   rotate_immediately = false
 
   rotation_rules {
-    automatically_after_days = 30
+    schedule_expression = "cron(0 3 9 * ? *)"
+    duration            = "1h"
   }
 }
