@@ -114,7 +114,7 @@ data "aws_iam_policy_document" "alerts_topic" {
     condition {
       test     = "ArnEquals"
       variable = "aws:SourceArn"
-      values   = [aws_cloudwatch_event_rule.ui_image_push.arn]
+      values   = concat([aws_cloudwatch_event_rule.ui_image_push.arn], aws_cloudwatch_event_rule.db_secret_rotated[*].arn)
     }
   }
 }
