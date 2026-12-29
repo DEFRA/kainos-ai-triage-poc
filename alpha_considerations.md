@@ -1,3 +1,5 @@
+# Considerations
+
 | Area                                                   | Edge Case / Something To Be Aware Of                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Comments                                                                                                                                                                                  |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | AI delivery item                                       | Chat interface, hook up all required context (RAG-enabled or not) to facilitate testers in testing but also utility for caseworkers to augment search/decision-making without strictly requiring decision logic to be defined as they could define that in their own prompt                                                                                                                                                                                                                                                                                                                                 |                                                                                                                                                                                           |
@@ -12,3 +14,79 @@
 | Reference ID extraction                                | Reference IDs do not have a uniform/centralised definition for how they are created/how they appear.<br /><br />Can reference IDs arrive with key symbols like '/' (required for lookup on LPA website) replaced with '_'?                                                                                                                                                                                                                                                                                                                                                                                 |                                                                                                                                                                                           |
 | Document screening and spatial screening               | Instead of doing document prioritisation -> information extraction -> spatial screening. Consider completing spatial screening first, extracting the "questions" then going to LPA websites, going through all the documents in a RAG-like/retrieval process to answer them                                                                                                                                                                                                                                                                                                                                 | The coordinates and polygon are a prerequisite, this idea may need and intermediary idea to retrieve them from LPA websites first                                                         |
 | Document screening                                     | Instead of capturing information from the LPA documents using the defined business rules, consider making the process spatial screening driven. For example, use the IRZ table in the prompt to ask the LLM to select/rank the development types for this consultation; then using the priorities to select the corret type from the ones flagged using the prioritised list                                                                                                                                                                                                                                | This can be implemented in this phase as an implementation                                                                                                                                |
+
+# Full Implementation Review
+
+Issues (`I`) and improvements (`P`) are linked by ID because they do not map one to one: the **Addresses** column shows which issues each improvement fixes. Mark **Implemented** with ✅ when done.
+
+## Identified issues
+
+| ID | Area | Issue |
+|---|---|---|
+| I1 | Case intake | Every PDF page image is sent to the intake model, although most pages have a text layer. |
+| I2 | Case intake | LPA website post-processing uses an LLM where a lookup or fuzzy match may be enough. |
+| I3 | LPA retrieval | Exact reference matching fails for prefixed references (e.g. `HAMZB26/...`) and results lists. |
+| I4 | LPA retrieval | Bad or stale URLs, non-Idox portals and network errors cause many failed runs. |
+| I5 | LPA retrieval | Every re-run scrapes the council website again: slow, not reproducible, and adds load on councils. |
+| I6 | Document screening | The prioritisation model sees only the document list, not the proposal, application type or site context, so its conditional rules ("when the proposal includes homes…") cannot be applied. |
+| I7 | Document screening | Every pre-screening batch and the consolidation call receive the full LPA metadata: every document's entry with its priority reason, plus all polygon vertices. This wastes tokens and contributes to context overflow. |
+| I8 | Document screening | Batch outputs are not validated, and the consolidation LLM call mostly does mechanical merging (OR signals, take stated over not stated, combine evidence). |
+| I9 | Document screening | Visual-only content (drawings, scanned forms, images) is not seen: page images are off and there is no OCR. |
+| I10 | Document screening | The cap of 10 `must` documents can drop relevant documents. |
+| I11 | Document screening | Quotes returned by the model are not checked against the source text. |
+| I12 | Document screening | Amendment, conditions and prior approval are inferred by the LLM instead of being read from the LPA Application Type. |
+| I13 | Polygon | Inference needs stated coordinates, there is no address or postcode fallback, and document coordinates are not cross-checked against the LPA polygon. |
+| I14 | Spatial screening | The IRZ call does fact finding, unit arithmetic and threshold judgement at once, from free-text development fields. |
+| I15 | Spatial / decision | Confidence is self-reported and uncalibrated (almost always High), so human review rarely triggers. |
+| I16 | Decision | An `unclear` value on a deciding signal (1b, 1f, 1g, 1h) makes the decision stage fail. |
+| I17 | Orchestration | The run stops at the first failing stage, so the caseworker gets nothing even when partial evidence (e.g. 1j from location) would decide. |
+| I18 | Validation | Strict checks on fields no later stage uses (e.g. coordinate confidence when an LPA polygon exists) fail runs. |
+| I19 | LLM calls | No temperature is set, which adds run-to-run variation. |
+| I20 | LLM calls | No schema enforcement or retry: invalid JSON, missing keys and bad enum values stop the run (~30 recorded failures). |
+| I21 | LLM calls | No retries on throttling or temporary errors (`max_attempts: 1`). |
+| I22 | LLM calls | No prompt caching for repeated prompts. |
+| I23 | Error handling | Errors are free-text messages and logging uses `print`, so failure analysis is manual. |
+| I24 | Routes | The local route and the S3 routes use different document agents, so local results are not comparable. |
+| I25 | Code | `run_s3_document_screening` is one ~500-line function, so its steps are hard to test or replay. |
+| I26 | Evaluation | Accuracy results are in-sample (prompts tuned on the same cases); there is no frozen holdout. |
+| I27 | Evaluation | No per-item or per-stage ground truth, so errors cannot be attributed to a stage. |
+| I28 | Evaluation | Run-to-run variance and cost/latency are not measured; the runner is sequential and the route is chosen by editing an import. |
+
+## Potential improvements
+
+| ID | Area | Improvement | Addresses | Expected value | Implemented |
+|---|---|---|---|---|---|
+| P1 | Case intake | Send text first; images only for pages without text. | I1 | Lower intake cost | |
+| P2 | Case intake | Lookup or fuzzy match from LPA name to portal URL, with the LLM as fallback. | I2 | Cheaper, deterministic | |
+| P3 | LPA retrieval | Try reference variants (spaces, council prefix, `_`/`/`) and pick the exact match from a results list. | I3 | More runs reach a decision | |
+| P4 | LPA retrieval | Audit LPA URLs; add a per-LPA quirks column to the lookup; build portal adapters only if volume justifies them. | I4 | More runs reach a decision | |
+| P5 | LPA retrieval | Cache LPA metadata, polygon and documents by (LPA, reference, `ignore_after`). | I5 | Faster, reproducible re-runs | |
+| P6 | Document screening | Give the ranking call the proposal, application type and settlement context; replace the 10-document cap with a character budget. | I6, I10 | Better document selection | |
+| P7 | Document screening | Send each batch only the summary, further information and its own documents' metadata. | I7 | Fewer tokens, fewer overflows | |
+| P8 | Document screening | Check with code that each quote appears in its page text; flag or downgrade findings that fail. | I11 | Catches invented evidence | |
+| P9 | Document screening | Map the LPA Application Type to categories with a lookup, with an LLM fallback for unseen values. | I12 | Reliable amendment, conditions and prior approval answers | |
+| P10 | Document screening | Validate each batch; merge in code; ask an LLM only whether differing stated values are the same fact or a conflict. | I8 | Cheaper, deterministic, no quote corruption | |
+| P11 | Document screening | Run OCR, or send page images, only for pages without a text layer. | I9 | Reads scanned forms and drawings | |
+| P12 | Document screening | Parse Planning Portal application forms (`PP-`) with code: site area, coordinates, units, floorspace, foul drainage, existing use. | I9, I13, I14 | Reliable core facts with no LLM | |
+| P13 | Document screening | Hybrid retrieval (keyword + embeddings) per required field instead of ranking and batching. | I7, I10 | No document cap; cost scales with fields | |
+| P14 | Document screening | Spatial first: use the offered IRZ options to target document extraction (no early stopping). | I7, I14 | Narrower, cheaper extraction | |
+| P15 | Polygon | Geocoding fallback (postcode or address); distance check between document coordinates and the LPA polygon. | I13 | Fewer polygon failures; catches the wrong site | |
+| P16 | Spatial screening | Self-consistency: sample the IRZ call 3 times (temperature > 0), take the majority answer, send disagreements to review. | I15 | Real uncertainty signal | |
+| P17 | Spatial screening | Extract typed facts (net units, m², MW, ha); curate the IRZ option thresholds once; compare in code; keep the LLM for judging the development type. | I14, I15 | Fewer IRZ false positives and negatives; testable | |
+| P18 | Decision | Answer each item yes / no / unknown; classify `needs_review` when nothing decides. | I16, I17 | Partial runs still give a useful output | |
+| P19 | Decision | Measure whether the v4 review's "disagree" predicts real errors; use it for review only if it does. | I15 | Evidence for or against the review call | |
+| P20 | Orchestration | Get the application record (summary, application type, polygon) as its own step before the documents. | I17 | Spatial can run even if document screening fails | |
+| P21 | Validation | Validate only the fields later stages use; record other gaps as warnings. | I18 | Fewer needless failures | |
+| P22 | LLM calls | Add `temperature` to the model config (0 for extraction and classification). | I19 | Less run-to-run variation | |
+| P23 | LLM calls | On a validation failure, retry once, giving the model the validator's error. | I20 | Recovers most remaining format failures | |
+| P24 | LLM calls | Enforce JSON schemas with Bedrock Converse `toolConfig`, defined as Pydantic models. | I8, I20 | Removes most format failures | |
+| P25 | LLM calls | Prompt caching for pre-screening batches and the P16 samples (first call writes the cache). | I22 | Lower cost and latency | |
+| P26 | Error handling | Typed error codes recorded in `run.json` and the results CSV; `logging` with `run_id`. | I23 | Failure analysis by `groupby` | |
+| P27 | Error handling | Retry with backoff for throttling, 5xx and timeouts only. | I4, I21 | Fewer temporary failures | |
+| P28 | Code | Split document screening into named step functions; allow starting a run from a stored stage output. | I25, I28 | Cheaper, isolated experiments | |
+| P29 | Routes | Align the local route's stages with the S3 routes. | I24 | Comparable local results | |
+| P30 | Evaluation | Freeze a holdout set never used for tuning; grow the dataset. | I26 | Trustworthy accuracy figures | |
+| P31 | Evaluation | Stage-level gold labels for ~50 cases (application type, units, IRZ answers, strategic solutions). | I27 | Errors attributed to stages | |
+| P32 | Evaluation | Runner with route as an argument, parallel with per-LPA limits, resumable, repeated runs; report recall on necessary and cost per run. | I28 | Faster, fuller evaluation | |
+| P33 | Evaluation | Simple statistical baseline (e.g. logistic regression on structured features) for comparison only. | I27 | Finds missing rules; sanity check | |
+
